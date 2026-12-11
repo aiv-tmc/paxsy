@@ -29,6 +29,10 @@ static HNode *sroa_selected_value(const HNode *read, const HNode *literal) {
     if (!read || !literal) return NULL;
     int index = -1;
     if (read->kind == HK_FIELD && literal->kind == HK_STRUCT_LIT) {
+        /* Fixed arrays are inline mutable storage, not scalar values.
+         * Replacing an array field read with its literal pointer would
+         * make writes target read-only string data instead of the object. */
+        if (read->type && read->type->kind == HTY_ARRAY) return NULL;
         index = read->u.index;
     }
     if (index < 0 || index >= literal->nitems) return NULL;
@@ -66,6 +70,12 @@ static void sroa_validate_uses(HNode *parent, HNode *n,
         HNode *init = ctx->aggregate_init[slot];
         if (!parent || (parent->kind != HK_FIELD && parent->kind != HK_INDEX) ||
             parent->child[0] != n || !sroa_selected_value(parent, init))
+            ctx->aggregate_candidate[slot] = 0;
+    }
+    if (n->kind == HK_FIELD && n->type && n->type->kind == HTY_ARRAY &&
+        n->child[0] && n->child[0]->kind == HK_LOCAL) {
+        int slot = n->child[0]->u.index;
+        if (slot >= 0 && slot < ctx->aggregate_slots)
             ctx->aggregate_candidate[slot] = 0;
     }
     if ((n->kind == HK_FIELD || n->kind == HK_INDEX) && n->child[0] &&

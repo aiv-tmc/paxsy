@@ -10,11 +10,12 @@
 
 void color_setup(void);
 
-extern const char *c_red;     /* bright red:   errors, fatal text      */
-extern const char *c_green;   /* bright green: success, confirmations  */
-extern const char *c_yellow;  /* bright yellow: warnings               */
-extern const char *c_cyan;    /* bright cyan:  file names, accents     */
-extern const char *c_dim;     /* dim/bright-black: gutters, hints      */
-extern const char *c_reset;   /* resets all attributes                 */
+extern const char *c_red;
+extern const char *c_green;
+extern const char *c_yellow;
+extern const char *c_cyan;
+extern const char *c_dim;
+extern const char *c_bold;
+extern const char *c_reset;
 
 #endif /* PAXSY_COLOR_H */

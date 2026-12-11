@@ -1,0 +1,14 @@
+// Type, aggregate, and module benchmark corpus.
+module geometry {
+    static Point = Struct { x: Float64, y: Float64 };
+
+    func distance_squared(a: Point, b: Point): Float64 {
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        return dx * dx + dy * dy;
+    }
+}
+
+func choose(flag: Bool, left: Int64, right: Int64): Int64 {
+    return if flag { left } else { right };
+}

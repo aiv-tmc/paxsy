@@ -60,6 +60,18 @@ int cli_parse(Cli *c, int argc, char **argv) {
         }
         else if (strcmp(a, "-q") == 0 || strcmp(a, "--quiet") == 0)
             c->quiet = 1;
+        else if (strcmp(a, "--threads") == 0) {
+            if (i + 1 >= argc || argv[i + 1][0] == '-') {
+                fprintf(stderr, "--threads requires a worker count\n");
+                return -1;
+            }
+            c->threads = atoi(argv[++i]);
+            if (c->threads < 1) c->threads = 1;
+        }
+        else if (strncmp(a, "--threads=", 10) == 0) {
+            c->threads = atoi(a + 10);
+            if (c->threads < 1) c->threads = 1;
+        }
         else if (strcmp(a, "--no-git") == 0)
             c->no_git = 1;
         else if (strcmp(a, "--fix") == 0)

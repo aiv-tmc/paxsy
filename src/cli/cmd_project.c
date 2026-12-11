@@ -120,10 +120,13 @@ static int valid_project_name(const char *name) {
     return 1;
 }
 
-/* Seed source: a greeting program with a license header. The entry
- * point lives at file scope; one use declaration connects it to the
- * standard library so std::inout::println resolves. */
+/* Seed source: a greeting program with the standard file header.
+ * The entry point lives at file scope; one use declaration connects
+ * it to the standard library so std::inout::println resolves. */
 static const char *MAIN_PX_TEMPLATE =
+    "/*\n"
+    " * Project entry point.\n"
+    " */\n"
     "use std::inout;\n"
     "\n"
     "/// Prints a greeting and exits.\n"
@@ -170,8 +173,10 @@ int cmd_new(const Cli *cli) {
      * [include.<name>] tables or discovered under src/ recursively. */
     snprintf(path, sizeof(path), "%s/src/mod.px", name);
     if (write_text(path,
-                   "// Project module entry point.\n"
-                   "// Declare shared modules here; keep main.px as the executable entry.\n") != 0) {
+                   "/*\n"
+                   " * Project module entry point.\n"
+                   " * Declare shared modules here; keep main.px as the executable entry.\n"
+                   " */\n") != 0) {
         fprintf(stderr, "cannot write '%s'\n", path);
         return 1;
     }

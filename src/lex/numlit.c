@@ -125,6 +125,16 @@ int numlit_validate(Diag *diag, const char *src_path, const char *s,
                       "hexadecimal float requires a 'p' exponent");
             break;
         }
+        /* A single trailing suffix letter extends the literal: 'f'
+         * marks a decimal float as Real32 and 'U' selects the
+         * unsigned integer family. The letter must be the last
+         * character and must match the literal kind. */
+        if (i == len - 1) {
+            if ((c == 'f' || c == 'F') && is_float)
+                return 1;
+            if ((c == 'U' || c == 'u') && !is_float && saw_digit)
+                return 0;
+        }
         lit_error(diag, src_path, s, len, line, col, i,
                   "invalid character in numeric literal");
         break;

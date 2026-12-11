@@ -1,0 +1,12 @@
+[project]
+name = "paxsy_full_language_bench"
+version = "0.1.0"
+description = "Deterministic full-language compiler and optimizer stress benchmark"
+
+[build]
+target = "elf"
+optimization = 3
+output = "build/paxsy_full_language_bench"
+
+[source]
+recursive = false

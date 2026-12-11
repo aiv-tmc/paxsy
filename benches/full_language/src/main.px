@@ -1,0 +1,2154 @@
+use std::inout;
+use numeric;
+
+static Vec2 = Struct { x: Real64, y: Real64, tag: Int32 };
+static State = Enum Int32 { Idle = 0, Active = 1, Done = 2 };
+static Number = Union { i: Int64, r: Real64 };
+static Triple = func(value: Int64): Int64 { return value * 3; };
+
+let global_seed: Int64 = 17;
+
+func classify(value: Int32): Int32 {
+    match value { case 0 { return 0; } case 1 or 2 { return 1; } else { return -1; } }
+}
+func local_aggregate_work(seed: Int64): Int64 {
+    let local: Vec2 = Vec2 {seed as Real64, (seed + 1) as Real64, seed as Int32};
+    return local.tag as Int64 + local.x as Int64 + local.y as Int64;
+}
+func vector_work(a: Vec2, b: Vec2): Real64 {
+    let dx = a.x - b.x; let dy = a.y - b.y;
+    return dx * dx + dy * dy + (a.tag + b.tag) as Real64;
+}
+func array_work(seed: Int64): Int64 {
+    let data: Int64[8] = {seed, seed + 1, seed + 2, seed + 3, seed + 4, seed + 5, seed + 6, seed + 7};
+    let view: Int64[..] = data[1..7];
+    let sum: Int64 = 0;
+    for view |value| { sum += value; }
+    let ptr: &Int64 = &data[0];
+    @ptr = @ptr + 1;
+    return sum + data.len as Int64 + (@ptr);
+}
+func control_work(n: Int32): Int64 {
+    let total: Int64 = 0; let i: Int32 = 0;
+    while i < n {
+        if i % 7 == 0 { total += (i * 3) as Int64; }
+        else if i % 3 == 0 { total += (i + 11) as Int64; }
+        else { total += (i ^ 5) as Int64; }
+        i += 1;
+    }
+    return total;
+}
+func cleanup_work(value: Int64): Int64 {
+    let result = value;
+    defer { result += 2; }
+    result += 3;
+    return result;
+}
+func checked_work(a: Int64, b: Int64): Int64 {
+    return a + b catch |err| { return -1; };
+}
+
+func workload_0(input: Int64): Int64 {
+    let seed = input + 3;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_1(input: Int64): Int64 {
+    let seed = input + 4;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_2(input: Int64): Int64 {
+    let seed = input + 5;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_3(input: Int64): Int64 {
+    let seed = input + 6;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_4(input: Int64): Int64 {
+    let seed = input + 7;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_5(input: Int64): Int64 {
+    let seed = input + 8;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_6(input: Int64): Int64 {
+    let seed = input + 9;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_7(input: Int64): Int64 {
+    let seed = input + 10;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_8(input: Int64): Int64 {
+    let seed = input + 11;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_9(input: Int64): Int64 {
+    let seed = input + 12;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_10(input: Int64): Int64 {
+    let seed = input + 13;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_11(input: Int64): Int64 {
+    let seed = input + 14;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_12(input: Int64): Int64 {
+    let seed = input + 15;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_13(input: Int64): Int64 {
+    let seed = input + 16;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_14(input: Int64): Int64 {
+    let seed = input + 17;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_15(input: Int64): Int64 {
+    let seed = input + 18;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_16(input: Int64): Int64 {
+    let seed = input + 19;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_17(input: Int64): Int64 {
+    let seed = input + 20;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_18(input: Int64): Int64 {
+    let seed = input + 21;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_19(input: Int64): Int64 {
+    let seed = input + 22;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_20(input: Int64): Int64 {
+    let seed = input + 23;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_21(input: Int64): Int64 {
+    let seed = input + 24;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_22(input: Int64): Int64 {
+    let seed = input + 25;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_23(input: Int64): Int64 {
+    let seed = input + 26;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_24(input: Int64): Int64 {
+    let seed = input + 27;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_25(input: Int64): Int64 {
+    let seed = input + 28;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_26(input: Int64): Int64 {
+    let seed = input + 29;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_27(input: Int64): Int64 {
+    let seed = input + 30;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_28(input: Int64): Int64 {
+    let seed = input + 31;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_29(input: Int64): Int64 {
+    let seed = input + 32;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_30(input: Int64): Int64 {
+    let seed = input + 33;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_31(input: Int64): Int64 {
+    let seed = input + 34;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_32(input: Int64): Int64 {
+    let seed = input + 35;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_33(input: Int64): Int64 {
+    let seed = input + 36;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_34(input: Int64): Int64 {
+    let seed = input + 37;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_35(input: Int64): Int64 {
+    let seed = input + 38;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_36(input: Int64): Int64 {
+    let seed = input + 39;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_37(input: Int64): Int64 {
+    let seed = input + 40;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_38(input: Int64): Int64 {
+    let seed = input + 41;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_39(input: Int64): Int64 {
+    let seed = input + 42;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_40(input: Int64): Int64 {
+    let seed = input + 43;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_41(input: Int64): Int64 {
+    let seed = input + 44;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_42(input: Int64): Int64 {
+    let seed = input + 45;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_43(input: Int64): Int64 {
+    let seed = input + 46;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_44(input: Int64): Int64 {
+    let seed = input + 47;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_45(input: Int64): Int64 {
+    let seed = input + 48;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_46(input: Int64): Int64 {
+    let seed = input + 49;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_47(input: Int64): Int64 {
+    let seed = input + 50;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_48(input: Int64): Int64 {
+    let seed = input + 51;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_49(input: Int64): Int64 {
+    let seed = input + 52;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_50(input: Int64): Int64 {
+    let seed = input + 53;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_51(input: Int64): Int64 {
+    let seed = input + 54;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_52(input: Int64): Int64 {
+    let seed = input + 55;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_53(input: Int64): Int64 {
+    let seed = input + 56;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_54(input: Int64): Int64 {
+    let seed = input + 57;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_55(input: Int64): Int64 {
+    let seed = input + 58;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_56(input: Int64): Int64 {
+    let seed = input + 59;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_57(input: Int64): Int64 {
+    let seed = input + 60;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_58(input: Int64): Int64 {
+    let seed = input + 61;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_59(input: Int64): Int64 {
+    let seed = input + 62;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_60(input: Int64): Int64 {
+    let seed = input + 63;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_61(input: Int64): Int64 {
+    let seed = input + 64;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_62(input: Int64): Int64 {
+    let seed = input + 65;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_63(input: Int64): Int64 {
+    let seed = input + 66;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_64(input: Int64): Int64 {
+    let seed = input + 67;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_65(input: Int64): Int64 {
+    let seed = input + 68;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_66(input: Int64): Int64 {
+    let seed = input + 69;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_67(input: Int64): Int64 {
+    let seed = input + 70;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_68(input: Int64): Int64 {
+    let seed = input + 71;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_69(input: Int64): Int64 {
+    let seed = input + 72;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_70(input: Int64): Int64 {
+    let seed = input + 73;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_71(input: Int64): Int64 {
+    let seed = input + 74;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_72(input: Int64): Int64 {
+    let seed = input + 75;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_73(input: Int64): Int64 {
+    let seed = input + 76;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_74(input: Int64): Int64 {
+    let seed = input + 77;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_75(input: Int64): Int64 {
+    let seed = input + 78;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_76(input: Int64): Int64 {
+    let seed = input + 79;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_77(input: Int64): Int64 {
+    let seed = input + 80;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_78(input: Int64): Int64 {
+    let seed = input + 81;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_79(input: Int64): Int64 {
+    let seed = input + 82;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_80(input: Int64): Int64 {
+    let seed = input + 83;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_81(input: Int64): Int64 {
+    let seed = input + 84;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_82(input: Int64): Int64 {
+    let seed = input + 85;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_83(input: Int64): Int64 {
+    let seed = input + 86;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_84(input: Int64): Int64 {
+    let seed = input + 87;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_85(input: Int64): Int64 {
+    let seed = input + 88;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_86(input: Int64): Int64 {
+    let seed = input + 89;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_87(input: Int64): Int64 {
+    let seed = input + 90;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_88(input: Int64): Int64 {
+    let seed = input + 91;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_89(input: Int64): Int64 {
+    let seed = input + 92;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..11 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_90(input: Int64): Int64 {
+    let seed = input + 93;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..12 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_91(input: Int64): Int64 {
+    let seed = input + 94;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..6 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_92(input: Int64): Int64 {
+    let seed = input + 95;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..7 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_93(input: Int64): Int64 {
+    let seed = input + 96;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..8 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_94(input: Int64): Int64 {
+    let seed = input + 97;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..9 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func workload_95(input: Int64): Int64 {
+    let seed = input + 98;
+    let a = seed * 13 + 29 - (seed >> 2);
+    let b = (a & 1023) ^ ((a << 3) + (a >> 5));
+    let duplicate_a = seed * 13 + 29 - (seed >> 2);
+    let dead_value = seed * 91 + 77;
+    let merged: Int64 = 0;
+    if (seed & 1) == 0 { merged = b + duplicate_a; } else { merged = b - duplicate_a; }
+    let acc: Int64 = 0;
+    for 0..10 |j| {
+        let term = (merged + j as Int64) * 3;
+        if j % 2 == 0 { acc += term; } else { acc += term - 1; }
+    }
+    return acc + classify((seed & 3) as Int32) as Int64 + (dead_value - dead_value);
+}
+
+func scope_lookup_stress(): Int64 {
+    let scope_value_0: Int64 = 1;
+    let scope_value_1: Int64 = 2;
+    let scope_value_2: Int64 = 3;
+    let scope_value_3: Int64 = 4;
+    let scope_value_4: Int64 = 5;
+    let scope_value_5: Int64 = 6;
+    let scope_value_6: Int64 = 7;
+    let scope_value_7: Int64 = 8;
+    let scope_value_8: Int64 = 9;
+    let scope_value_9: Int64 = 10;
+    let scope_value_10: Int64 = 11;
+    let scope_value_11: Int64 = 12;
+    let scope_value_12: Int64 = 13;
+    let scope_value_13: Int64 = 14;
+    let scope_value_14: Int64 = 15;
+    let scope_value_15: Int64 = 16;
+    let scope_value_16: Int64 = 17;
+    let scope_value_17: Int64 = 18;
+    let scope_value_18: Int64 = 19;
+    let scope_value_19: Int64 = 20;
+    let scope_value_20: Int64 = 21;
+    let scope_value_21: Int64 = 22;
+    let scope_value_22: Int64 = 23;
+    let scope_value_23: Int64 = 24;
+    let scope_value_24: Int64 = 25;
+    let scope_value_25: Int64 = 26;
+    let scope_value_26: Int64 = 27;
+    let scope_value_27: Int64 = 28;
+    let scope_value_28: Int64 = 29;
+    let scope_value_29: Int64 = 30;
+    let scope_value_30: Int64 = 31;
+    let scope_value_31: Int64 = 32;
+    let scope_value_32: Int64 = 33;
+    let scope_value_33: Int64 = 34;
+    let scope_value_34: Int64 = 35;
+    let scope_value_35: Int64 = 36;
+    let scope_value_36: Int64 = 37;
+    let scope_value_37: Int64 = 38;
+    let scope_value_38: Int64 = 39;
+    let scope_value_39: Int64 = 40;
+    let scope_value_40: Int64 = 41;
+    let scope_value_41: Int64 = 42;
+    let scope_value_42: Int64 = 43;
+    let scope_value_43: Int64 = 44;
+    let scope_value_44: Int64 = 45;
+    let scope_value_45: Int64 = 46;
+    let scope_value_46: Int64 = 47;
+    let scope_value_47: Int64 = 48;
+    let scope_value_48: Int64 = 49;
+    let scope_value_49: Int64 = 50;
+    let scope_value_50: Int64 = 51;
+    let scope_value_51: Int64 = 52;
+    let scope_value_52: Int64 = 53;
+    let scope_value_53: Int64 = 54;
+    let scope_value_54: Int64 = 55;
+    let scope_value_55: Int64 = 56;
+    let scope_value_56: Int64 = 57;
+    let scope_value_57: Int64 = 58;
+    let scope_value_58: Int64 = 59;
+    let scope_value_59: Int64 = 60;
+    let scope_value_60: Int64 = 61;
+    let scope_value_61: Int64 = 62;
+    let scope_value_62: Int64 = 63;
+    let scope_value_63: Int64 = 64;
+    let scope_value_64: Int64 = 65;
+    let scope_value_65: Int64 = 66;
+    let scope_value_66: Int64 = 67;
+    let scope_value_67: Int64 = 68;
+    let scope_value_68: Int64 = 69;
+    let scope_value_69: Int64 = 70;
+    let scope_value_70: Int64 = 71;
+    let scope_value_71: Int64 = 72;
+    let scope_value_72: Int64 = 73;
+    let scope_value_73: Int64 = 74;
+    let scope_value_74: Int64 = 75;
+    let scope_value_75: Int64 = 76;
+    let scope_value_76: Int64 = 77;
+    let scope_value_77: Int64 = 78;
+    let scope_value_78: Int64 = 79;
+    let scope_value_79: Int64 = 80;
+    let scope_value_80: Int64 = 81;
+    let scope_value_81: Int64 = 82;
+    let scope_value_82: Int64 = 83;
+    let scope_value_83: Int64 = 84;
+    let scope_value_84: Int64 = 85;
+    let scope_value_85: Int64 = 86;
+    let scope_value_86: Int64 = 87;
+    let scope_value_87: Int64 = 88;
+    let scope_value_88: Int64 = 89;
+    let scope_value_89: Int64 = 90;
+    let scope_value_90: Int64 = 91;
+    let scope_value_91: Int64 = 92;
+    let scope_value_92: Int64 = 93;
+    let scope_value_93: Int64 = 94;
+    let scope_value_94: Int64 = 95;
+    let scope_value_95: Int64 = 96;
+    let scope_value_96: Int64 = 97;
+    let scope_value_97: Int64 = 98;
+    let scope_value_98: Int64 = 99;
+    let scope_value_99: Int64 = 100;
+    let scope_value_100: Int64 = 101;
+    let scope_value_101: Int64 = 102;
+    let scope_value_102: Int64 = 103;
+    let scope_value_103: Int64 = 104;
+    let scope_value_104: Int64 = 105;
+    let scope_value_105: Int64 = 106;
+    let scope_value_106: Int64 = 107;
+    let scope_value_107: Int64 = 108;
+    let scope_value_108: Int64 = 109;
+    let scope_value_109: Int64 = 110;
+    let scope_value_110: Int64 = 111;
+    let scope_value_111: Int64 = 112;
+    let scope_value_112: Int64 = 113;
+    let scope_value_113: Int64 = 114;
+    let scope_value_114: Int64 = 115;
+    let scope_value_115: Int64 = 116;
+    let scope_value_116: Int64 = 117;
+    let scope_value_117: Int64 = 118;
+    let scope_value_118: Int64 = 119;
+    let scope_value_119: Int64 = 120;
+    let scope_value_120: Int64 = 121;
+    let scope_value_121: Int64 = 122;
+    let scope_value_122: Int64 = 123;
+    let scope_value_123: Int64 = 124;
+    let scope_value_124: Int64 = 125;
+    let scope_value_125: Int64 = 126;
+    let scope_value_126: Int64 = 127;
+    let scope_value_127: Int64 = 128;
+    let scope_value_128: Int64 = 129;
+    let scope_value_129: Int64 = 130;
+    let scope_value_130: Int64 = 131;
+    let scope_value_131: Int64 = 132;
+    let scope_value_132: Int64 = 133;
+    let scope_value_133: Int64 = 134;
+    let scope_value_134: Int64 = 135;
+    let scope_value_135: Int64 = 136;
+    let scope_value_136: Int64 = 137;
+    let scope_value_137: Int64 = 138;
+    let scope_value_138: Int64 = 139;
+    let scope_value_139: Int64 = 140;
+    let scope_value_140: Int64 = 141;
+    let scope_value_141: Int64 = 142;
+    let scope_value_142: Int64 = 143;
+    let scope_value_143: Int64 = 144;
+    let scope_value_144: Int64 = 145;
+    let scope_value_145: Int64 = 146;
+    let scope_value_146: Int64 = 147;
+    let scope_value_147: Int64 = 148;
+    let scope_value_148: Int64 = 149;
+    let scope_value_149: Int64 = 150;
+    let scope_value_150: Int64 = 151;
+    let scope_value_151: Int64 = 152;
+    let scope_value_152: Int64 = 153;
+    let scope_value_153: Int64 = 154;
+    let scope_value_154: Int64 = 155;
+    let scope_value_155: Int64 = 156;
+    let scope_value_156: Int64 = 157;
+    let scope_value_157: Int64 = 158;
+    let scope_value_158: Int64 = 159;
+    let scope_value_159: Int64 = 160;
+    let scope_value_160: Int64 = 161;
+    let scope_value_161: Int64 = 162;
+    let scope_value_162: Int64 = 163;
+    let scope_value_163: Int64 = 164;
+    let scope_value_164: Int64 = 165;
+    let scope_value_165: Int64 = 166;
+    let scope_value_166: Int64 = 167;
+    let scope_value_167: Int64 = 168;
+    let scope_value_168: Int64 = 169;
+    let scope_value_169: Int64 = 170;
+    let scope_value_170: Int64 = 171;
+    let scope_value_171: Int64 = 172;
+    let scope_value_172: Int64 = 173;
+    let scope_value_173: Int64 = 174;
+    let scope_value_174: Int64 = 175;
+    let scope_value_175: Int64 = 176;
+    let scope_value_176: Int64 = 177;
+    let scope_value_177: Int64 = 178;
+    let scope_value_178: Int64 = 179;
+    let scope_value_179: Int64 = 180;
+    let scope_value_180: Int64 = 181;
+    let scope_value_181: Int64 = 182;
+    let scope_value_182: Int64 = 183;
+    let scope_value_183: Int64 = 184;
+    let scope_value_184: Int64 = 185;
+    let scope_value_185: Int64 = 186;
+    let scope_value_186: Int64 = 187;
+    let scope_value_187: Int64 = 188;
+    let scope_value_188: Int64 = 189;
+    let scope_value_189: Int64 = 190;
+    let scope_value_190: Int64 = 191;
+    let scope_value_191: Int64 = 192;
+    let scope_value_192: Int64 = 193;
+    let scope_value_193: Int64 = 194;
+    let scope_value_194: Int64 = 195;
+    let scope_value_195: Int64 = 196;
+    let scope_value_196: Int64 = 197;
+    let scope_value_197: Int64 = 198;
+    let scope_value_198: Int64 = 199;
+    let scope_value_199: Int64 = 200;
+    let scope_value_200: Int64 = 201;
+    let scope_value_201: Int64 = 202;
+    let scope_value_202: Int64 = 203;
+    let scope_value_203: Int64 = 204;
+    let scope_value_204: Int64 = 205;
+    let scope_value_205: Int64 = 206;
+    let scope_value_206: Int64 = 207;
+    let scope_value_207: Int64 = 208;
+    let scope_value_208: Int64 = 209;
+    let scope_value_209: Int64 = 210;
+    let scope_value_210: Int64 = 211;
+    let scope_value_211: Int64 = 212;
+    let scope_value_212: Int64 = 213;
+    let scope_value_213: Int64 = 214;
+    let scope_value_214: Int64 = 215;
+    let scope_value_215: Int64 = 216;
+    let scope_value_216: Int64 = 217;
+    let scope_value_217: Int64 = 218;
+    let scope_value_218: Int64 = 219;
+    let scope_value_219: Int64 = 220;
+    let scope_value_220: Int64 = 221;
+    let scope_value_221: Int64 = 222;
+    let scope_value_222: Int64 = 223;
+    let scope_value_223: Int64 = 224;
+    let scope_value_224: Int64 = 225;
+    let scope_value_225: Int64 = 226;
+    let scope_value_226: Int64 = 227;
+    let scope_value_227: Int64 = 228;
+    let scope_value_228: Int64 = 229;
+    let scope_value_229: Int64 = 230;
+    let scope_value_230: Int64 = 231;
+    let scope_value_231: Int64 = 232;
+    let scope_value_232: Int64 = 233;
+    let scope_value_233: Int64 = 234;
+    let scope_value_234: Int64 = 235;
+    let scope_value_235: Int64 = 236;
+    let scope_value_236: Int64 = 237;
+    let scope_value_237: Int64 = 238;
+    let scope_value_238: Int64 = 239;
+    let scope_value_239: Int64 = 240;
+    let scope_value_240: Int64 = 241;
+    let scope_value_241: Int64 = 242;
+    let scope_value_242: Int64 = 243;
+    let scope_value_243: Int64 = 244;
+    let scope_value_244: Int64 = 245;
+    let scope_value_245: Int64 = 246;
+    let scope_value_246: Int64 = 247;
+    let scope_value_247: Int64 = 248;
+    let scope_value_248: Int64 = 249;
+    let scope_value_249: Int64 = 250;
+    let scope_value_250: Int64 = 251;
+    let scope_value_251: Int64 = 252;
+    let scope_value_252: Int64 = 253;
+    let scope_value_253: Int64 = 254;
+    let scope_value_254: Int64 = 255;
+    let scope_value_255: Int64 = 256;
+    let scope_value_256: Int64 = 257;
+    let scope_value_257: Int64 = 258;
+    let scope_value_258: Int64 = 259;
+    let scope_value_259: Int64 = 260;
+    let scope_value_260: Int64 = 261;
+    let scope_value_261: Int64 = 262;
+    let scope_value_262: Int64 = 263;
+    let scope_value_263: Int64 = 264;
+    let scope_value_264: Int64 = 265;
+    let scope_value_265: Int64 = 266;
+    let scope_value_266: Int64 = 267;
+    let scope_value_267: Int64 = 268;
+    let scope_value_268: Int64 = 269;
+    let scope_value_269: Int64 = 270;
+    let scope_value_270: Int64 = 271;
+    let scope_value_271: Int64 = 272;
+    let scope_value_272: Int64 = 273;
+    let scope_value_273: Int64 = 274;
+    let scope_value_274: Int64 = 275;
+    let scope_value_275: Int64 = 276;
+    let scope_value_276: Int64 = 277;
+    let scope_value_277: Int64 = 278;
+    let scope_value_278: Int64 = 279;
+    let scope_value_279: Int64 = 280;
+    let scope_value_280: Int64 = 281;
+    let scope_value_281: Int64 = 282;
+    let scope_value_282: Int64 = 283;
+    let scope_value_283: Int64 = 284;
+    let scope_value_284: Int64 = 285;
+    let scope_value_285: Int64 = 286;
+    let scope_value_286: Int64 = 287;
+    let scope_value_287: Int64 = 288;
+    let scope_value_288: Int64 = 289;
+    let scope_value_289: Int64 = 290;
+    let scope_value_290: Int64 = 291;
+    let scope_value_291: Int64 = 292;
+    let scope_value_292: Int64 = 293;
+    let scope_value_293: Int64 = 294;
+    let scope_value_294: Int64 = 295;
+    let scope_value_295: Int64 = 296;
+    let scope_value_296: Int64 = 297;
+    let scope_value_297: Int64 = 298;
+    let scope_value_298: Int64 = 299;
+    let scope_value_299: Int64 = 300;
+    let scope_value_300: Int64 = 301;
+    let scope_value_301: Int64 = 302;
+    let scope_value_302: Int64 = 303;
+    let scope_value_303: Int64 = 304;
+    let scope_value_304: Int64 = 305;
+    let scope_value_305: Int64 = 306;
+    let scope_value_306: Int64 = 307;
+    let scope_value_307: Int64 = 308;
+    let scope_value_308: Int64 = 309;
+    let scope_value_309: Int64 = 310;
+    let scope_value_310: Int64 = 311;
+    let scope_value_311: Int64 = 312;
+    let scope_value_312: Int64 = 313;
+    let scope_value_313: Int64 = 314;
+    let scope_value_314: Int64 = 315;
+    let scope_value_315: Int64 = 316;
+    let scope_value_316: Int64 = 317;
+    let scope_value_317: Int64 = 318;
+    let scope_value_318: Int64 = 319;
+    let scope_value_319: Int64 = 320;
+    let scope_value_320: Int64 = 321;
+    let scope_value_321: Int64 = 322;
+    let scope_value_322: Int64 = 323;
+    let scope_value_323: Int64 = 324;
+    let scope_value_324: Int64 = 325;
+    let scope_value_325: Int64 = 326;
+    let scope_value_326: Int64 = 327;
+    let scope_value_327: Int64 = 328;
+    let scope_value_328: Int64 = 329;
+    let scope_value_329: Int64 = 330;
+    let scope_value_330: Int64 = 331;
+    let scope_value_331: Int64 = 332;
+    let scope_value_332: Int64 = 333;
+    let scope_value_333: Int64 = 334;
+    let scope_value_334: Int64 = 335;
+    let scope_value_335: Int64 = 336;
+    let scope_value_336: Int64 = 337;
+    let scope_value_337: Int64 = 338;
+    let scope_value_338: Int64 = 339;
+    let scope_value_339: Int64 = 340;
+    let scope_value_340: Int64 = 341;
+    let scope_value_341: Int64 = 342;
+    let scope_value_342: Int64 = 343;
+    let scope_value_343: Int64 = 344;
+    let scope_value_344: Int64 = 345;
+    let scope_value_345: Int64 = 346;
+    let scope_value_346: Int64 = 347;
+    let scope_value_347: Int64 = 348;
+    let scope_value_348: Int64 = 349;
+    let scope_value_349: Int64 = 350;
+    let scope_value_350: Int64 = 351;
+    let scope_value_351: Int64 = 352;
+    let scope_value_352: Int64 = 353;
+    let scope_value_353: Int64 = 354;
+    let scope_value_354: Int64 = 355;
+    let scope_value_355: Int64 = 356;
+    let scope_value_356: Int64 = 357;
+    let scope_value_357: Int64 = 358;
+    let scope_value_358: Int64 = 359;
+    let scope_value_359: Int64 = 360;
+    let scope_value_360: Int64 = 361;
+    let scope_value_361: Int64 = 362;
+    let scope_value_362: Int64 = 363;
+    let scope_value_363: Int64 = 364;
+    let scope_value_364: Int64 = 365;
+    let scope_value_365: Int64 = 366;
+    let scope_value_366: Int64 = 367;
+    let scope_value_367: Int64 = 368;
+    let scope_value_368: Int64 = 369;
+    let scope_value_369: Int64 = 370;
+    let scope_value_370: Int64 = 371;
+    let scope_value_371: Int64 = 372;
+    let scope_value_372: Int64 = 373;
+    let scope_value_373: Int64 = 374;
+    let scope_value_374: Int64 = 375;
+    let scope_value_375: Int64 = 376;
+    let scope_value_376: Int64 = 377;
+    let scope_value_377: Int64 = 378;
+    let scope_value_378: Int64 = 379;
+    let scope_value_379: Int64 = 380;
+    let scope_value_380: Int64 = 381;
+    let scope_value_381: Int64 = 382;
+    let scope_value_382: Int64 = 383;
+    let scope_value_383: Int64 = 384;
+    let scope_value_384: Int64 = 385;
+    let scope_value_385: Int64 = 386;
+    let scope_value_386: Int64 = 387;
+    let scope_value_387: Int64 = 388;
+    let scope_value_388: Int64 = 389;
+    let scope_value_389: Int64 = 390;
+    let scope_value_390: Int64 = 391;
+    let scope_value_391: Int64 = 392;
+    let scope_value_392: Int64 = 393;
+    let scope_value_393: Int64 = 394;
+    let scope_value_394: Int64 = 395;
+    let scope_value_395: Int64 = 396;
+    let scope_value_396: Int64 = 397;
+    let scope_value_397: Int64 = 398;
+    let scope_value_398: Int64 = 399;
+    let scope_value_399: Int64 = 400;
+    let scope_value_400: Int64 = 401;
+    let scope_value_401: Int64 = 402;
+    let scope_value_402: Int64 = 403;
+    let scope_value_403: Int64 = 404;
+    let scope_value_404: Int64 = 405;
+    let scope_value_405: Int64 = 406;
+    let scope_value_406: Int64 = 407;
+    let scope_value_407: Int64 = 408;
+    let scope_value_408: Int64 = 409;
+    let scope_value_409: Int64 = 410;
+    let scope_value_410: Int64 = 411;
+    let scope_value_411: Int64 = 412;
+    let scope_value_412: Int64 = 413;
+    let scope_value_413: Int64 = 414;
+    let scope_value_414: Int64 = 415;
+    let scope_value_415: Int64 = 416;
+    let scope_value_416: Int64 = 417;
+    let scope_value_417: Int64 = 418;
+    let scope_value_418: Int64 = 419;
+    let scope_value_419: Int64 = 420;
+    let scope_value_420: Int64 = 421;
+    let scope_value_421: Int64 = 422;
+    let scope_value_422: Int64 = 423;
+    let scope_value_423: Int64 = 424;
+    let scope_value_424: Int64 = 425;
+    let scope_value_425: Int64 = 426;
+    let scope_value_426: Int64 = 427;
+    let scope_value_427: Int64 = 428;
+    let scope_value_428: Int64 = 429;
+    let scope_value_429: Int64 = 430;
+    let scope_value_430: Int64 = 431;
+    let scope_value_431: Int64 = 432;
+    let scope_value_432: Int64 = 433;
+    let scope_value_433: Int64 = 434;
+    let scope_value_434: Int64 = 435;
+    let scope_value_435: Int64 = 436;
+    let scope_value_436: Int64 = 437;
+    let scope_value_437: Int64 = 438;
+    let scope_value_438: Int64 = 439;
+    let scope_value_439: Int64 = 440;
+    let scope_value_440: Int64 = 441;
+    let scope_value_441: Int64 = 442;
+    let scope_value_442: Int64 = 443;
+    let scope_value_443: Int64 = 444;
+    let scope_value_444: Int64 = 445;
+    let scope_value_445: Int64 = 446;
+    let scope_value_446: Int64 = 447;
+    let scope_value_447: Int64 = 448;
+    let scope_value_448: Int64 = 449;
+    let scope_value_449: Int64 = 450;
+    let scope_value_450: Int64 = 451;
+    let scope_value_451: Int64 = 452;
+    let scope_value_452: Int64 = 453;
+    let scope_value_453: Int64 = 454;
+    let scope_value_454: Int64 = 455;
+    let scope_value_455: Int64 = 456;
+    let scope_value_456: Int64 = 457;
+    let scope_value_457: Int64 = 458;
+    let scope_value_458: Int64 = 459;
+    let scope_value_459: Int64 = 460;
+    let scope_value_460: Int64 = 461;
+    let scope_value_461: Int64 = 462;
+    let scope_value_462: Int64 = 463;
+    let scope_value_463: Int64 = 464;
+    let scope_value_464: Int64 = 465;
+    let scope_value_465: Int64 = 466;
+    let scope_value_466: Int64 = 467;
+    let scope_value_467: Int64 = 468;
+    let scope_value_468: Int64 = 469;
+    let scope_value_469: Int64 = 470;
+    let scope_value_470: Int64 = 471;
+    let scope_value_471: Int64 = 472;
+    let scope_value_472: Int64 = 473;
+    let scope_value_473: Int64 = 474;
+    let scope_value_474: Int64 = 475;
+    let scope_value_475: Int64 = 476;
+    let scope_value_476: Int64 = 477;
+    let scope_value_477: Int64 = 478;
+    let scope_value_478: Int64 = 479;
+    let scope_value_479: Int64 = 480;
+    let scope_value_480: Int64 = 481;
+    let scope_value_481: Int64 = 482;
+    let scope_value_482: Int64 = 483;
+    let scope_value_483: Int64 = 484;
+    let scope_value_484: Int64 = 485;
+    let scope_value_485: Int64 = 486;
+    let scope_value_486: Int64 = 487;
+    let scope_value_487: Int64 = 488;
+    let scope_value_488: Int64 = 489;
+    let scope_value_489: Int64 = 490;
+    let scope_value_490: Int64 = 491;
+    let scope_value_491: Int64 = 492;
+    let scope_value_492: Int64 = 493;
+    let scope_value_493: Int64 = 494;
+    let scope_value_494: Int64 = 495;
+    let scope_value_495: Int64 = 496;
+    let scope_value_496: Int64 = 497;
+    let scope_value_497: Int64 = 498;
+    let scope_value_498: Int64 = 499;
+    let scope_value_499: Int64 = 500;
+    let scope_value_500: Int64 = 501;
+    let scope_value_501: Int64 = 502;
+    let scope_value_502: Int64 = 503;
+    let scope_value_503: Int64 = 504;
+    let scope_value_504: Int64 = 505;
+    let scope_value_505: Int64 = 506;
+    let scope_value_506: Int64 = 507;
+    let scope_value_507: Int64 = 508;
+    let scope_value_508: Int64 = 509;
+    let scope_value_509: Int64 = 510;
+    let scope_value_510: Int64 = 511;
+    let scope_value_511: Int64 = 512;
+    for 0..1 |scope_iteration| { let nested_shadow: Int64 = scope_iteration; }
+    return scope_value_511 + scope_value_510 + scope_value_509 + scope_value_508 + scope_value_507 + scope_value_506 + scope_value_505 + scope_value_504 + scope_value_503 + scope_value_502 + scope_value_501 + scope_value_500 + scope_value_499 + scope_value_498 + scope_value_497 + scope_value_496 + scope_value_495 + scope_value_494 + scope_value_493 + scope_value_492 + scope_value_491 + scope_value_490 + scope_value_489 + scope_value_488 + scope_value_487 + scope_value_486 + scope_value_485 + scope_value_484 + scope_value_483 + scope_value_482 + scope_value_481 + scope_value_480 + scope_value_479 + scope_value_478 + scope_value_477 + scope_value_476 + scope_value_475 + scope_value_474 + scope_value_473 + scope_value_472 + scope_value_471 + scope_value_470 + scope_value_469 + scope_value_468 + scope_value_467 + scope_value_466 + scope_value_465 + scope_value_464 + scope_value_463 + scope_value_462 + scope_value_461 + scope_value_460 + scope_value_459 + scope_value_458 + scope_value_457 + scope_value_456 + scope_value_455 + scope_value_454 + scope_value_453 + scope_value_452 + scope_value_451 + scope_value_450 + scope_value_449 + scope_value_448 + scope_value_447 + scope_value_446 + scope_value_445 + scope_value_444 + scope_value_443 + scope_value_442 + scope_value_441 + scope_value_440 + scope_value_439 + scope_value_438 + scope_value_437 + scope_value_436 + scope_value_435 + scope_value_434 + scope_value_433 + scope_value_432 + scope_value_431 + scope_value_430 + scope_value_429 + scope_value_428 + scope_value_427 + scope_value_426 + scope_value_425 + scope_value_424 + scope_value_423 + scope_value_422 + scope_value_421 + scope_value_420 + scope_value_419 + scope_value_418 + scope_value_417 + scope_value_416 + scope_value_415 + scope_value_414 + scope_value_413 + scope_value_412 + scope_value_411 + scope_value_410 + scope_value_409 + scope_value_408 + scope_value_407 + scope_value_406 + scope_value_405 + scope_value_404 + scope_value_403 + scope_value_402 + scope_value_401 + scope_value_400 + scope_value_399 + scope_value_398 + scope_value_397 + scope_value_396 + scope_value_395 + scope_value_394 + scope_value_393 + scope_value_392 + scope_value_391 + scope_value_390 + scope_value_389 + scope_value_388 + scope_value_387 + scope_value_386 + scope_value_385 + scope_value_384 + scope_value_383 + scope_value_382 + scope_value_381 + scope_value_380 + scope_value_379 + scope_value_378 + scope_value_377 + scope_value_376 + scope_value_375 + scope_value_374 + scope_value_373 + scope_value_372 + scope_value_371 + scope_value_370 + scope_value_369 + scope_value_368 + scope_value_367 + scope_value_366 + scope_value_365 + scope_value_364 + scope_value_363 + scope_value_362 + scope_value_361 + scope_value_360 + scope_value_359 + scope_value_358 + scope_value_357 + scope_value_356 + scope_value_355 + scope_value_354 + scope_value_353 + scope_value_352 + scope_value_351 + scope_value_350 + scope_value_349 + scope_value_348 + scope_value_347 + scope_value_346 + scope_value_345 + scope_value_344 + scope_value_343 + scope_value_342 + scope_value_341 + scope_value_340 + scope_value_339 + scope_value_338 + scope_value_337 + scope_value_336 + scope_value_335 + scope_value_334 + scope_value_333 + scope_value_332 + scope_value_331 + scope_value_330 + scope_value_329 + scope_value_328 + scope_value_327 + scope_value_326 + scope_value_325 + scope_value_324 + scope_value_323 + scope_value_322 + scope_value_321 + scope_value_320 + scope_value_319 + scope_value_318 + scope_value_317 + scope_value_316 + scope_value_315 + scope_value_314 + scope_value_313 + scope_value_312 + scope_value_311 + scope_value_310 + scope_value_309 + scope_value_308 + scope_value_307 + scope_value_306 + scope_value_305 + scope_value_304 + scope_value_303 + scope_value_302 + scope_value_301 + scope_value_300 + scope_value_299 + scope_value_298 + scope_value_297 + scope_value_296 + scope_value_295 + scope_value_294 + scope_value_293 + scope_value_292 + scope_value_291 + scope_value_290 + scope_value_289 + scope_value_288 + scope_value_287 + scope_value_286 + scope_value_285 + scope_value_284 + scope_value_283 + scope_value_282 + scope_value_281 + scope_value_280 + scope_value_279 + scope_value_278 + scope_value_277 + scope_value_276 + scope_value_275 + scope_value_274 + scope_value_273 + scope_value_272 + scope_value_271 + scope_value_270 + scope_value_269 + scope_value_268 + scope_value_267 + scope_value_266 + scope_value_265 + scope_value_264 + scope_value_263 + scope_value_262 + scope_value_261 + scope_value_260 + scope_value_259 + scope_value_258 + scope_value_257 + scope_value_256 + scope_value_255 + scope_value_254 + scope_value_253 + scope_value_252 + scope_value_251 + scope_value_250 + scope_value_249 + scope_value_248 + scope_value_247 + scope_value_246 + scope_value_245 + scope_value_244 + scope_value_243 + scope_value_242 + scope_value_241 + scope_value_240 + scope_value_239 + scope_value_238 + scope_value_237 + scope_value_236 + scope_value_235 + scope_value_234 + scope_value_233 + scope_value_232 + scope_value_231 + scope_value_230 + scope_value_229 + scope_value_228 + scope_value_227 + scope_value_226 + scope_value_225 + scope_value_224 + scope_value_223 + scope_value_222 + scope_value_221 + scope_value_220 + scope_value_219 + scope_value_218 + scope_value_217 + scope_value_216 + scope_value_215 + scope_value_214 + scope_value_213 + scope_value_212 + scope_value_211 + scope_value_210 + scope_value_209 + scope_value_208 + scope_value_207 + scope_value_206 + scope_value_205 + scope_value_204 + scope_value_203 + scope_value_202 + scope_value_201 + scope_value_200 + scope_value_199 + scope_value_198 + scope_value_197 + scope_value_196 + scope_value_195 + scope_value_194 + scope_value_193 + scope_value_192 + scope_value_191 + scope_value_190 + scope_value_189 + scope_value_188 + scope_value_187 + scope_value_186 + scope_value_185 + scope_value_184 + scope_value_183 + scope_value_182 + scope_value_181 + scope_value_180 + scope_value_179 + scope_value_178 + scope_value_177 + scope_value_176 + scope_value_175 + scope_value_174 + scope_value_173 + scope_value_172 + scope_value_171 + scope_value_170 + scope_value_169 + scope_value_168 + scope_value_167 + scope_value_166 + scope_value_165 + scope_value_164 + scope_value_163 + scope_value_162 + scope_value_161 + scope_value_160 + scope_value_159 + scope_value_158 + scope_value_157 + scope_value_156 + scope_value_155 + scope_value_154 + scope_value_153 + scope_value_152 + scope_value_151 + scope_value_150 + scope_value_149 + scope_value_148 + scope_value_147 + scope_value_146 + scope_value_145 + scope_value_144 + scope_value_143 + scope_value_142 + scope_value_141 + scope_value_140 + scope_value_139 + scope_value_138 + scope_value_137 + scope_value_136 + scope_value_135 + scope_value_134 + scope_value_133 + scope_value_132 + scope_value_131 + scope_value_130 + scope_value_129 + scope_value_128 + scope_value_127 + scope_value_126 + scope_value_125 + scope_value_124 + scope_value_123 + scope_value_122 + scope_value_121 + scope_value_120 + scope_value_119 + scope_value_118 + scope_value_117 + scope_value_116 + scope_value_115 + scope_value_114 + scope_value_113 + scope_value_112 + scope_value_111 + scope_value_110 + scope_value_109 + scope_value_108 + scope_value_107 + scope_value_106 + scope_value_105 + scope_value_104 + scope_value_103 + scope_value_102 + scope_value_101 + scope_value_100 + scope_value_99 + scope_value_98 + scope_value_97 + scope_value_96 + scope_value_95 + scope_value_94 + scope_value_93 + scope_value_92 + scope_value_91 + scope_value_90 + scope_value_89 + scope_value_88 + scope_value_87 + scope_value_86 + scope_value_85 + scope_value_84 + scope_value_83 + scope_value_82 + scope_value_81 + scope_value_80 + scope_value_79 + scope_value_78 + scope_value_77 + scope_value_76 + scope_value_75 + scope_value_74 + scope_value_73 + scope_value_72 + scope_value_71 + scope_value_70 + scope_value_69 + scope_value_68 + scope_value_67 + scope_value_66 + scope_value_65 + scope_value_64 + scope_value_63 + scope_value_62 + scope_value_61 + scope_value_60 + scope_value_59 + scope_value_58 + scope_value_57 + scope_value_56 + scope_value_55 + scope_value_54 + scope_value_53 + scope_value_52 + scope_value_51 + scope_value_50 + scope_value_49 + scope_value_48 + scope_value_47 + scope_value_46 + scope_value_45 + scope_value_44 + scope_value_43 + scope_value_42 + scope_value_41 + scope_value_40 + scope_value_39 + scope_value_38 + scope_value_37 + scope_value_36 + scope_value_35 + scope_value_34 + scope_value_33 + scope_value_32 + scope_value_31 + scope_value_30 + scope_value_29 + scope_value_28 + scope_value_27 + scope_value_26 + scope_value_25 + scope_value_24 + scope_value_23 + scope_value_22 + scope_value_21 + scope_value_20 + scope_value_19 + scope_value_18 + scope_value_17 + scope_value_16 + scope_value_15 + scope_value_14 + scope_value_13 + scope_value_12 + scope_value_11 + scope_value_10 + scope_value_9 + scope_value_8 + scope_value_7 + scope_value_6 + scope_value_5 + scope_value_4 + scope_value_3 + scope_value_2 + scope_value_1 + scope_value_0;
+}
+func main(): Void {
+    let point_a: Vec2 = Vec2 {1.25, 2.5, 3};
+    let point_b: Vec2 = Vec2 {4.0, 6.0, 5};
+    let state: State = State.Active;
+    let base = array_work(global_seed) + control_work(120) + cleanup_work(9);
+    let generic_value = generic_add(Int64, base, 11);
+    let generic_mix_value = generic_mix(Int64, generic_value);
+    let tuple_value = tuple_work();
+    let union_value = union_work();
+    let do_value = do_work(8);
+    let static_value = Triple(7);
+    asm_work();
+    let vector_distance: Int64 = vector_work(point_a, point_b) as Int64;
+    let checked = checked_work(base, vector_distance);
+    let result: Int64 = checked + tuple_value + union_value + do_value + static_value + (generic_mix_value - generic_mix_value);
+    result += scope_lookup_stress();
+    result += local_aggregate_work(base);
+    result += workload_0(base); result += workload_7(base);
+    result += workload_19(base); result += workload_31(base);
+    result += workload_47(base); result += workload_63(base);
+    result += workload_79(base); result += workload_95(base);
+    for 0..65536 |iteration| {
+        let dynamic = base + iteration as Int64;
+        result += workload_0(dynamic); result += workload_7(dynamic);
+        result += workload_19(dynamic); result += workload_31(dynamic);
+        result += workload_47(dynamic); result += workload_63(dynamic);
+        result += workload_79(dynamic); result += workload_95(dynamic);
+    }
+    if state == State.Active { result += 1; }
+    std::inout::println("PAXSY_BENCH_RESULT={result}");
+}
+
+func asm_work(): Void {
+    asm "nop";
+}
+
+func do_work(limit: Int32): Int64 {
+    let index: Int32 = 0;
+    do { index += 1; } while index < limit;
+    return index as Int64;
+}
+
+func tuple_work(): Int64 {
+    let pair = {4, 7};
+    return pair[0] + pair[1];
+}
+
+func union_work(): Int64 {
+    let number: Number;
+    number.i = 7;
+    return number.i;
+}

@@ -47,6 +47,16 @@ class OptimizerTests(unittest.TestCase):
         return subprocess.run([str(self.proj / "build/opt")],
                               capture_output=True, text=True)
 
+    def disasm_calc(self):
+        """Intel-syntax listing of the calc function from the built objects."""
+        out = []
+        for obj in sorted((self.proj / "build/bin").glob("*.o")):
+            r = subprocess.run(["objdump", "-d", "-M", "intel",
+                                "--disassemble=calc", str(obj)],
+                                 capture_output=True, text=True, check=True)
+            out.append(r.stdout)
+        return "".join(out)
+
     def test_cfg_removes_statements_after_return(self):
         src = """use std::inout;
 func main(): Void {
@@ -127,7 +137,7 @@ func main(): Void {
         (self.proj / "src/main.px").write_text(src)
         optimized = self.build()
         self.assertEqual(optimized.returncode, 0, optimized.stderr)
-        expected = "sub=0\nxor=0\nand=37\nand_bool=1\nor_bool=1\neq=1\n"
+        expected = "sub=0\nxor=0\nand=37\nand_bool=true\nor_bool=true\neq=true\n"
         self.assertEqual(self.run_bin().stdout, expected)
         unoptimized = self.build({"PAXSY_NO_OPT": "1"})
         self.assertEqual(unoptimized.returncode, 0, unoptimized.stderr)
@@ -1063,19 +1073,13 @@ func main(): Void {
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.run_bin().stdout, "42\n")
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         optimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(optimized_adds, 1, asm)
 
         r = self.build({"PAXSY_NO_OPT": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         unoptimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(unoptimized_adds, 2, asm)
 
@@ -1099,19 +1103,13 @@ func main(): Void {
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.run_bin().stdout, "42\n42\n")
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         optimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(optimized_adds, 1, asm)
 
         r = self.build({"PAXSY_NO_OPT": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         unoptimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(unoptimized_adds, 2, asm)
 
@@ -1160,19 +1158,13 @@ func main(): Void {
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.run_bin().stdout, "0\n42\n")
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         optimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(optimized_adds, 1, asm)
 
         r = self.build({"PAXSY_NO_OPT": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        r = subprocess.run(self.cmd + ["disasm", "build/opt"],
-                           cwd=self.proj, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm = (self.proj / "opt.disasm/src/calc.asm").read_text()
+        asm = self.disasm_calc()
         unoptimized_adds = len(re.findall(r"\badd\s+rax,rcx\b", asm))
         self.assertEqual(unoptimized_adds, 2, asm)
 
@@ -1265,10 +1257,10 @@ func main(): Void {
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.run_bin()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "called\ncalled\n0111\n")
+        self.assertEqual(r.stdout, "called\ncalled\nfalsetruetruetrue\n")
         unoptimized = self.build({"PAXSY_NO_OPT": "1"})
         self.assertEqual(unoptimized.returncode, 0, unoptimized.stderr)
-        self.assertEqual(self.run_bin().stdout, "called\ncalled\n0111\n")
+        self.assertEqual(self.run_bin().stdout, "called\ncalled\nfalsetruetruetrue\n")
 
     def test_ssa_builds_phi_for_branch_join(self):
         src = """use std::inout;

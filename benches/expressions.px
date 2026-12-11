@@ -1,0 +1,10 @@
+// Expression-heavy lexer and parser benchmark corpus.
+func arithmetic(value: Int64): Int64 {
+    let a = value * 17 + 31 - (value >> 2);
+    let b = (a & 255) ^ ((a << 3) | (a >> 5));
+    return if b > 100 { b - 100 } else { b + 100 };
+}
+
+func compare(a: Int64, b: Int64): Bool {
+    return (a < b and b != 0) or (a == b and a >= 0);
+}

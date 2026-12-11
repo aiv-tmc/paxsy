@@ -1,5 +1,6 @@
 #include "common.h"
 #include "lower_int.h"
+#include "ct.h"
 #include "stdpath.h"
 #include <limits.h>
 
@@ -235,7 +236,7 @@ static void collect_members(Lower *l, const Node *mod) {
         const Node *item = mod->items[i];
         switch (item->kind) {
         case NK_FUNC: case NK_STRUCT: case NK_UNION: case NK_ENUM:
-        case NK_LET: case NK_STATIC_CONST:
+        case NK_LET: case NK_STATIC_CONST: case NK_STATIC_FN:
             if (item->name) {
                 if (l->nmembers == l->members_cap) {
                     int cap = l->members_cap ? l->members_cap * 2 : 16;
@@ -468,6 +469,10 @@ void lower_decl(Lower *l, const Node *d) {
     /* Type aliases are compile-time metadata and have no runtime storage. */
     case NK_STATIC_CONST:
         if (!(d->flags & NF_TYPE_ALIAS)) lower_global(l, d);
+        break;
+    case NK_STATIC_FN:
+        /* Compile-time only: every call was folded to a literal by the
+         * comptime pass, so no runtime body is emitted. */
         break;
     case NK_LET: lower_global(l, d); break;
     case NK_USE:

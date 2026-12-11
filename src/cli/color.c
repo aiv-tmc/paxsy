@@ -17,6 +17,7 @@ const char *c_green;
 const char *c_yellow;
 const char *c_cyan;
 const char *c_dim;
+const char *c_bold;
 const char *c_reset;
 
 void color_setup(void) {
@@ -33,5 +34,6 @@ void color_setup(void) {
     c_yellow = "\033[93m";
     c_cyan = "\033[96m";
     c_dim = "\033[90m";
+    c_bold = "\033[1m";
     c_reset = "\033[0m";
 }

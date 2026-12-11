@@ -90,6 +90,36 @@ static int nmark_refs(NSel *s, const HNode *n) {
     if (n->kind == HK_CALL && n->child[0] &&
         n->child[0]->kind == HK_GLOBAL_REF)
         changed |= nmark_name(s, n->child[0]->name);
+    if (n->kind == HK_NEW_CHAN || n->kind == HK_SEND ||
+        n->kind == HK_RECV || n->kind == HK_AWAIT ||
+        n->kind == HK_CLOSE || n->kind == HK_ASYNC ||
+        n->kind == HK_GO_ROUTINE || n->kind == HK_SELECT) {
+        /* The selector emits channel operations as direct runtime
+         * calls, so the reference walk must keep the chanrt entry
+         * points alive even though no HK_CALL names them. */
+        changed |= nmark_name(s, "std::chanrt::px_chan_new");
+        changed |= nmark_name(s, "std::chanrt::px_chan_send");
+        changed |= nmark_name(s, "std::chanrt::px_chan_recv");
+        changed |= nmark_name(s, "std::chanrt::px_chan_close");
+        changed |= nmark_name(s, "std::chanrt::px_spawn");
+        changed |= nmark_name(s, "std::chanrt::px_chan_try_recv");
+        changed |= nmark_name(s, "std::chanrt::px_chan_try_send");
+        changed |= nmark_name(s, "std::chanrt::px_chan_wait");
+        changed |= nmark_name(s, "std::chanrt::px_chan_gen");
+    }
+    if (n->kind == HK_FMT) {
+        /* Real64 interpolation calls std::fmt::real_to_str from the
+         * selector, bypassing the ordinary HK_CALL reference walk. */
+        for (int i = 1; i < n->nitems; i += 2) {
+            const HNode *e = n->items[i];
+            const HType *et = e ? e->type : NULL;
+            if (et && et->kind == HTY_ERROR) et = et->u.error.value;
+            if (et && et->kind == HTY_REAL) {
+                changed |= nmark_name(s, "std::fmt::real_to_str");
+                break;
+            }
+        }
+    }
     for (int i = 0; i < 4; i++)
         changed |= nmark_refs(s, n->child[i]);
     for (int i = 0; i < n->nitems; i++)
@@ -144,6 +174,13 @@ static void ncollect_global(NSel *s, const HNode *g) {
                 uint64_t v = (uint64_t)el->u.ival;
                 memcpy(s->data + old + (size_t)e * 8, &v, 8);
             }
+            else if (el->kind == HK_CONST_FLOAT) {
+                /* The image stores the IEEE-754 bit pattern exactly
+                 * as the register convention carries it. */
+                union { double d; uint64_t u; } fb;
+                fb.d = el->u.fval;
+                memcpy(s->data + old + (size_t)e * 8, &fb.u, 8);
+            }
         }
     } else if (init && init->kind == HK_CONST_FLOAT) {
         /* The image stores the IEEE-754 bit pattern exactly as the
@@ -192,7 +229,7 @@ static int nemit_prepare(NSel *s, NXBuf *text, NXBuf *ro,
         const HNode *root = hir_root(mods[m]);
         for (int i = 0; i < root->nitems; i++) {
             const HNode *f = root->items[i];
-            if (f->kind != HK_FUNC) continue;
+            if (f->kind != HK_FUNC && f->kind != HK_EXTERN_FUNC) continue;
             if (s->nfn == s->capfn) {
                 s->capfn = s->capfn ? s->capfn * 2 : 16;
                 s->fn = realloc(s->fn, (size_t)s->capfn * sizeof(s->fn[0]));
@@ -226,7 +263,8 @@ static int nemit_prepare(NSel *s, NXBuf *text, NXBuf *ro,
     for (int m = 0; m < nmods; m++) {
         const HNode *root = hir_root(mods[m]);
         for (int i = 0; i < root->nitems; i++) {
-            if (root->items[i]->kind == HK_STRUCT) {
+            if (root->items[i]->kind == HK_STRUCT ||
+                root->items[i]->kind == HK_UNION) {
                 const HNode *sn = root->items[i];
                 if (s->nst == s->capst) {
                     s->capst = s->capst ? s->capst * 2 : 8;

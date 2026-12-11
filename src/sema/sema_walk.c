@@ -17,6 +17,19 @@
  * leaking outside.
  */
 
+static void sm_walk_let_pattern(Sema *sm, Node *pat) {
+    if (!pat) return;
+    if (pat->kind == NK_LET_MULTI) {
+        if (pat->child[1]) sm_walk_type(sm, pat->child[1]);
+        for (int i = 0; i < pat->item_count; i++)
+            sm_walk_let_pattern(sm, pat->items[i]);
+        return;
+    }
+    if (pat->child[0]) sm_walk_type(sm, pat->child[0]);
+    if (pat->child[1]) sm_walk_expr(sm, pat->child[1]);
+    if (pat->name) sm_scope_put(sm, pat->name, pat, 0);
+}
+
 static void sm_walk_fn(Sema *sm, Node *fn) {
     int saved_err = sm->fn_err;
     sm->fn_err = fn->child[0] && fn->child[0]->kind == NK_TYPE_ERROR;
@@ -76,6 +89,13 @@ static void sm_walk_for(Sema *sm, Node *s) {
     if (r->child[0]) sm_walk_expr(sm, r->child[0]);
     if (r->child[1]) sm_walk_expr(sm, r->child[1]);
     if (s->child[2]) sm_walk_type(sm, s->child[2]);
+    /* The loop variable lives in a scope of its own: it is visible in
+     * the body through the parent chain and does not leak into the
+     * enclosing scope, so two sequential loops may reuse the name. */
+    Scope *saved = sm->cur;
+    sm->cur = malloc(sizeof(Scope));
+    sm->cur->head = NULL;
+    sm->cur->parent = saved;
     if (s->name) {
         Node *vd = node_new(NK_LET, s->tok);
         vd->name = s->name;
@@ -87,6 +107,8 @@ static void sm_walk_for(Sema *sm, Node *s) {
     sm->loop_depth++;
     sm_walk_block(sm, s->child[3]);
     sm->loop_depth--;
+    sm_scope_destroy(sm->cur);
+    sm->cur = saved;
 }
 
 void sm_walk_stmt(Sema *sm, Node *s) {
@@ -94,6 +116,27 @@ void sm_walk_stmt(Sema *sm, Node *s) {
     case NK_BLOCK:
         sm_walk_block(sm, s);
         break;
+    case NK_CAPTURE: {
+        /* By-value capture: each named variable is copied into a scope
+         * private to the block, so writes inside the body do not reach
+         * the outer binding and the names do not leak outwards. */
+        Scope *saved = sm->cur;
+        sm->cur = malloc(sizeof(Scope));
+        sm->cur->head = NULL;
+        sm->cur->parent = saved;
+        for (int i = 0; i < s->item_count; i++) {
+            Node *cap = s->items[i];
+            if (!cap->name) continue;
+            Node *init = node_new(NK_NAME, cap->tok);
+            init->name = cap->name;
+            cap->child[1] = init;
+            sm_walk_let(sm, cap);
+        }
+        sm_walk_block(sm, s->child[0]);
+        sm_scope_destroy(sm->cur);
+        sm->cur = saved;
+        break;
+    }
     case NK_IF:
         sm_walk_expr(sm, s->child[0]);
         sm_walk_block(sm, s->child[1]);
@@ -131,15 +174,28 @@ void sm_walk_stmt(Sema *sm, Node *s) {
     case NK_SELECT:
         for (int i = 0; i < s->item_count; i++) {
             Node *a = s->items[i];
-            if (a->name) {
-                Node *vd = node_new(NK_LET, a->tok);
-                vd->name = a->name;
-                sm_walk_decl(sm, vd);
-            }
+            Scope *saved;
             if (a->child[0]) sm_walk_expr(sm, a->child[0]);
             if (a->child[1]) sm_walk_expr(sm, a->child[1]);
             if (a->child[2]) sm_walk_expr(sm, a->child[2]);
+            /* The receive-arm name lives in a scope private to the
+             * arm body: two arms may reuse the name, and it does not
+             * leak into the code that follows the select. */
+            saved = sm->cur;
+            sm->cur = malloc(sizeof(Scope));
+            sm->cur->head = NULL;
+            sm->cur->parent = saved;
+            if (a->name) {
+                /* sm_walk_decl never binds NK_LET names (declaration
+                 * registration owns those), so the binding is made
+                 * explicitly here, mirroring the catch handler. */
+                Node *vd = node_new(NK_LET, a->tok);
+                vd->name = a->name;
+                sm_scope_put(sm, a->name, vd, 0);
+            }
             sm_walk_block(sm, a->child[3]);
+            sm_scope_destroy(sm->cur);
+            sm->cur = saved;
         }
         if (s->child[3]) sm_walk_block(sm, s->child[3]);
         break;
@@ -180,12 +236,8 @@ void sm_walk_stmt(Sema *sm, Node *s) {
          * first, then every bound name enters the scope. */
         if (s->child[0]) sm_walk_expr(sm, s->child[0]);
         if (s->child[1]) sm_walk_type(sm, s->child[1]);
-        for (int i = 0; i < s->item_count; i++) {
-            Node *b = s->items[i];
-            if (b->child[0]) sm_walk_type(sm, b->child[0]);
-            if (b->child[1]) sm_walk_expr(sm, b->child[1]);
-            if (b->name) sm_scope_put(sm, b->name, b, 0);
-        }
+        for (int i = 0; i < s->item_count; i++)
+            sm_walk_let_pattern(sm, s->items[i]);
         break;
     }
         break;

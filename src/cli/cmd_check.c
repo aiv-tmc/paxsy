@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include "common.h"
 #include "commands.h"
 #include "cli.h"
@@ -11,6 +12,7 @@
 #include "stdpath.h"
 
 #include <stdlib.h>
+#include "ct.h"
 
 /* Module declarations are project-wide, ordinary declarations are not.
  * Each source gets its own semantic translation unit, preloaded with the
@@ -44,6 +46,17 @@ int paxsy_sema_project(Analysis *analyses, int count, Diag *diag) {
         }
     }
 
+    {
+        /* Compile-time constructs fold to literals before scoping and
+         * typing, so static names need no special scope handling. */
+        Node **all = calloc((size_t)count, sizeof(*all));
+        int nall = 0;
+        for (int i = 0; i < count; i++)
+            if (analyses[i].ast) all[nall++] = analyses[i].ast;
+        errors += ct_project(all, nall, diag);
+        free(all);
+    }
+
     for (int i = 0; i < count; i++) {
         Node *ast = analyses[i].ast;
         const char *path = ast && ast->tok.path ? ast->tok.path : "<source>";
@@ -72,6 +85,70 @@ int paxsy_sema_project(Analysis *analyses, int count, Diag *diag) {
  * as `build`, but never invokes an emitter or writes artifacts. Keeping
  * each Analysis alive until type inference finishes preserves token text
  * and source-path metadata referenced by HIR diagnostics. */
+
+typedef struct {
+    const SrcList *srcs;
+    const Cli *cli;
+    Analysis *as;
+    int begin, end;
+    int failed;
+} ParseJob;
+
+static void *parse_job(void *arg) {
+    ParseJob *j = (ParseJob *)arg;
+    for (int i = j->begin; i < j->end; i++) {
+        Diag front;
+        diag_init(&front, j->cli->max_errors);
+        front.suppress_warnings = j->cli->ignore_warnings;
+        int rc = pipeline_parse(j->srcs->paths[i], j->cli, &front, &j->as[i]);
+        if (j->cli->werror && diag_warning_count(&front)) rc = 1;
+        diag_free(&front);
+        if (rc) { j->failed = 1; return NULL; }
+    }
+    return NULL;
+}
+
+/* Parse every source with up to cli->threads workers (1 = serial). */
+static int parse_sources_par(const SrcList *srcs, const Cli *cli, Analysis *as) {
+    int n = srcs->count, threads = cli->threads;
+    if (threads <= 1 || n <= 1) {
+        for (int i = 0; i < n; i++) {
+            Diag front;
+            diag_init(&front, cli->max_errors);
+            front.suppress_warnings = cli->ignore_warnings;
+            int rc = pipeline_parse(srcs->paths[i], cli, &front, &as[i]);
+            if (cli->werror && diag_warning_count(&front)) rc = 1;
+            diag_free(&front);
+            if (rc) return -(i + 1);
+        }
+        return n;
+    }
+    if (threads > n) threads = n;
+    if (threads > 64) threads = 64;
+    pthread_t tids[64];
+    ParseJob jobs[64];
+    int per = (n + threads - 1) / threads, nj = 0;
+    for (int t = 0; t < threads; t++) {
+        int b = t * per, e = b + per;
+        if (b >= n) break;
+        if (e > n) e = n;
+        jobs[nj] = (ParseJob){ srcs, cli, as, b, e, 0 };
+        if (pthread_create(&tids[nj], NULL, parse_job, &jobs[nj]) != 0) {
+            parse_job(&jobs[nj]);
+            tids[nj] = 0;
+        }
+        nj++;
+    }
+    int parsed = 0, failed = 0;
+    for (int t = 0; t < nj; t++) {
+        if (tids[t]) pthread_join(tids[t], NULL);
+        if (jobs[t].failed) failed = 1;
+        parsed += jobs[t].end - jobs[t].begin;
+    }
+    if (failed) return -(parsed + 1);
+    return parsed;
+}
+
 int check_types(const Cli *cli, const SrcList *srcs) {
     Diag typed;
     diag_init(&typed, cli->max_errors);
@@ -85,15 +162,7 @@ int check_types(const Cli *cli, const SrcList *srcs) {
         diag_free(&typed);
         return -1;
     }
-    for (int i = 0; i < srcs->count; i++) {
-        Diag front;
-        diag_init(&front, cli->max_errors);
-        front.suppress_warnings = cli->ignore_warnings;
-        int rc = pipeline_parse(srcs->paths[i], cli, &front, &analyses[i]);
-        if (cli->werror && diag_warning_count(&front)) rc = 1;
-        diag_free(&front);
-        if (rc) { failed = 1; break; }
-    }
+    if (parse_sources_par(srcs, cli, analyses) < 0) failed = 1;
     if (!failed && paxsy_sema_project(analyses, srcs->count, &typed)) failed = 1;
     const Node **generic_sources = NULL;
     if (!failed) {

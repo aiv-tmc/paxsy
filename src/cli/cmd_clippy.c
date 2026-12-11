@@ -6,6 +6,7 @@
 #include "diag.h"
 #include "lexer.h"
 #include "srcdir.h"
+#include "stdpath.h"
 #include "color.h"
 #include "toml.h"
 #include <sys/stat.h>
@@ -119,6 +120,10 @@ int cmd_clippy(const Cli *cli) {
     int files_with_issues = 0, files_with_errors = 0, fixed = 0;
     for (int i = 0; i < srcs.count; i++) {
         const char *path = srcs.paths[i];
+        /* Dependency sources (the std package) ship read-only with
+         * the toolchain; clean-code rules apply to project code. */
+        char prefix[16];
+        if (std_pkg_prefix(path, prefix, sizeof(prefix)) == 0) continue;
         Source src;
         if (source_load(&src, path) != 0) continue;
         Diag d;

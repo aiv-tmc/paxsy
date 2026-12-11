@@ -58,7 +58,8 @@ typedef struct {
     int verbose;           /* -v, --verbose */
     int profile;           /* --profile: report compiler phase timings */
     const char *run_profile; /* run --profile NAME: [run.<name>] execution profile */
-    int quiet;             /* -q, --quiet */
+    int quiet;
+    int threads;         /* exact worker count for module parsing (1 = serial) */             /* -q, --quiet */
     int no_git;            /* new: disable repository initialization and automation */
     int help;              /* -h, --help */
     int license;           /* -l, --license */

@@ -53,56 +53,77 @@ static HNode *lower_body(Lower *l, const Node *n) {
 
 static HNode *lower_let(Lower *l, const Node *n);
 
+static HNode *lower_let_multi(Lower *l, const Node *n);
+
+/* Materialize one tuple level into a hidden local, then recursively
+ * extract nested levels. Every source expression is evaluated once;
+ * each field is read once into either a user binding or a nested temp. */
+static void lower_pattern_items(Lower *l, HNode *blk, const Node *pat,
+                                const char *tuple_name, int tuple_slot,
+                                const Node *inherited_type) {
+    const Node *effective_type = pat->child[1] ? pat->child[1] : inherited_type;
+    for (int i = 0; i < pat->item_count; i++) {
+        const Node *part = pat->items[i];
+        HNode *idx = lnode(l, HK_INDEX, part->tok);
+        HNode *loc = lnode(l, HK_LOCAL, part->tok);
+        loc->name = (char *)tuple_name;
+        loc->u.index = tuple_slot;
+        HNode *k = lnode(l, HK_CONST_INT, part->tok);
+        k->u.ival = i;
+        idx->child[0] = loc;
+        idx->child[1] = k;
+
+        if (part->kind == NK_LET_MULTI) {
+            char *tn = malloc(32);
+            snprintf(tn, 32, "@tuple%d", l->next_local);
+            HNode *temp = lnode(l, HK_LET, part->tok);
+            temp->name = tn;
+            temp->child[1] = idx;
+            temp->u.index = l->next_local++;
+            lscope_put(l, tn, temp->u.index, 0);
+            hir_add(blk, temp);
+            lower_pattern_items(l, blk, part, tn, temp->u.index, effective_type);
+        } else {
+            HNode *let = lnode(l, HK_LET, part->tok);
+            let->name = part->name;
+            const Node *type = part->child[0] ? part->child[0] : effective_type;
+            let->type = type ? lower_type(l, (Node *)type) : NULL;
+            let->u.index = l->next_local++;
+            lscope_put(l, part->name, let->u.index, 0);
+            let->child[1] = idx;
+            hir_add(blk, let);
+        }
+    }
+}
+
 static HNode *lower_let_multi(Lower *l, const Node *n) {
     if (!n->child[0]) {
-        /* The 'let (a: T = v, b: T = w);' form declares independent
-         * variables, each with its own initializer; only the plain
-         * destructuring pattern 'let (a, b) = t;' needs the tuple
-         * initializer, so reject that one specifically. */
-        int indep = 1;
-        for (int i = 0; i < n->item_count; i++)
-            if (!n->items[i]->child[1]) indep = 0;
+        /* Preserve the legacy independent declaration form, but do not
+         * mistake nested patterns for independently initialized names. */
+        int indep = n->item_count > 0;
+        for (int i = 0; i < n->item_count; i++) {
+            const Node *part = n->items[i];
+            if (part->kind != NK_LET || !part->child[1]) indep = 0;
+        }
         if (indep) {
             HNode *blk = lnode(l, HK_BLOCK, n->tok);
-            blk->items = calloc((size_t)n->item_count, sizeof(HNode *));
-            blk->nitems = 0;
             for (int i = 0; i < n->item_count; i++)
-                blk->items[blk->nitems++] = lower_let(l, n->items[i]);
+                hir_add(blk, lower_let(l, n->items[i]));
             return blk;
         }
         lerr(l, &n->tok, "tuple destructuring needs an initializer");
         return NULL;
     }
     HNode *blk = lnode(l, HK_BLOCK, n->tok);
-    blk->items = calloc((size_t)n->item_count + 1, sizeof(HNode *));
-    blk->nitems = 0;
-    char *tn = malloc(24);
-    snprintf(tn, 24, "@tuple%d", l->next_local);
+    char *tn = malloc(32);
+    snprintf(tn, 32, "@tuple%d", l->next_local);
     HNode *temp = lnode(l, HK_LET, n->tok);
     temp->name = tn;
     temp->child[1] = lower_expr(l, n->child[0]);
     temp->u.index = l->next_local++;
     lscope_put(l, tn, temp->u.index, 0);
-    blk->items[blk->nitems++] = temp;
-    for (int i = 0; i < n->item_count; i++) {
-        const Node *b = n->items[i];
-        HNode *let = lnode(l, HK_LET, b->tok);
-        let->name = b->name;
-        let->type = b->child[0] ? lower_type(l, b->child[0]) :
-                    (n->child[1] ? lower_type(l, n->child[1]) : NULL);
-        let->u.index = l->next_local++;
-        lscope_put(l, b->name, let->u.index, 0);
-        HNode *idx = lnode(l, HK_INDEX, b->tok);
-        HNode *loc = lnode(l, HK_LOCAL, b->tok);
-        loc->name = tn;
-        loc->u.index = temp->u.index;
-        HNode *k = lnode(l, HK_CONST_INT, b->tok);
-        k->u.ival = i;
-        idx->child[0] = loc;
-        idx->child[1] = k;
-        let->child[1] = idx;
-        blk->items[blk->nitems++] = let;
-    }
+    hir_add(blk, temp);
+    lower_pattern_items(l, blk, n, tn, temp->u.index, n->child[1]);
     return blk;
 }
 
@@ -214,6 +235,20 @@ HNode *lower_stmt(Lower *l, const Node *n) {
     switch (n->kind) {
     case NK_BLOCK:
         return lower_block(l, n);
+    case NK_CAPTURE: {
+        /* Prepend the capture copies to the body block. */
+        HNode *body = lower_block(l, n->child[0]);
+        HNode **old = body->items;
+        int on = body->nitems;
+        body->nitems = on + n->item_count;
+        body->items = calloc((size_t)body->nitems, sizeof(HNode *));
+        for (int i = 0; i < n->item_count; i++)
+            body->items[i] = lower_let(l, n->items[i]);
+        for (int i = 0; i < on; i++)
+            body->items[n->item_count + i] = old[i];
+        free(old);
+        return body;
+    }
     case NK_EXPR_STMT: {
         HNode *e = lnode(l, HK_EXPR_STMT, n->tok);
         e->child[0] = lower_expr(l, n->child[0]);
@@ -295,6 +330,7 @@ HNode *lower_stmt(Lower *l, const Node *n) {
     }
     case NK_DEFER: {
         HNode *d = lnode(l, HK_DEFER, n->tok);
+        if (n->flags & NF_ERRDEFER) d->u.index = 1;
         d->child[0] = lower_stmt(l, n->child[0]);
         return d;
     }

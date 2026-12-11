@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/stat.h>
 
 char *sm_strdup(const char *s);  /* util/arena: owned string copy */
 
@@ -496,6 +497,19 @@ int cmd_fmt(const Cli *cli) {
     if (srcdir_collect(root, options.recursive, 0, &srcs) < 0) {
         fprintf(stderr, "source discovery failed under '%s'\n", root);
         return 1;
+    }
+    if (srcs.count == 0) {
+        struct stat fst;
+        int reg = stat(root, &fst) == 0 && S_ISREG(fst.st_mode);
+        if (reg && strlen(root) > 3 &&
+            strcmp(root + strlen(root) - 3, ".px") == 0) {
+            /* A single source file can be formatted directly. */
+            if (srclist_push(&srcs, root) != 0) {
+                fprintf(stderr, "fmt: cannot store source path\n");
+                srclist_free(&srcs);
+                return 1;
+            }
+        }
     }
     if (srcs.count == 0) {
         srclist_free(&srcs);

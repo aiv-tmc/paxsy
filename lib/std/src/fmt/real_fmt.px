@@ -113,9 +113,9 @@ func __round_half_even(v: Real64): UInt64 {
 func __write_special(mb: UInt64, out: UInt64, n: UInt64): UInt64 {
     // A nonzero significand marks a NaN.
     let txt: Char[3] = if (mb & FRAC_MASK) != 0 {
-        {110, 97, 110}
+        ({110, 97, 110})
     } else {
-        {105, 110, 102}
+        ({105, 110, 102})
     };
     @((out + n) as &Char) = txt[0];
     @((out + n + 1) as &Char) = txt[1];

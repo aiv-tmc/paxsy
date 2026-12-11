@@ -46,54 +46,61 @@ typedef struct {
     TokenKind normalized;
 } InfixOperator;
 
-static const InfixOperator infix_operators[] = {
-    { TK_STAR,    90, TK_STAR },
-    { TK_SLASH,   90, TK_SLASH },
-    { TK_PERCENT, 90, TK_PERCENT },
-    { TK_PLUS,    80, TK_PLUS },
-    { TK_MINUS,   80, TK_MINUS },
-    { TK_SHL,     70, TK_SHL },
-    { TK_USHL,    70, TK_SHL },
-    { TK_SHR,     70, TK_SHR },
-    { TK_USHR,    70, TK_USHR },
-    { TK_AMP,     60, TK_AMP },
-    { TK_CARET,   50, TK_CARET },
-    { TK_DOLLAR,  40, TK_DOLLAR },
-    { TK_EQ,      30, TK_EQ },
-    { TK_NE,      30, TK_NE },
-    { TK_LT,      30, TK_LT },
-    { TK_GT,      30, TK_GT },
-    { TK_LE,      30, TK_LE },
-    { TK_GE,      30, TK_GE },
-    { TK_ANDAND,  20, TK_ANDAND },
-    { TK_KW_AND,  20, TK_ANDAND },
-    { TK_OROR,    10, TK_OROR },
-    { TK_KW_OR,   10, TK_OROR },
-};
-
-static const InfixOperator *pp_infix_operator(TokenKind token) {
-    size_t i;
-    for (i = 0; i < sizeof(infix_operators) / sizeof(infix_operators[0]); ++i)
-        if (infix_operators[i].token == token) return &infix_operators[i];
-    return NULL;
+/* Token classification is constant-time and independent of grammar depth.
+ * Adding an infix operator requires one entry here; the Pratt engine below
+ * owns precedence and associativity for every ordinary binary operator. */
+static int pp_infix_operator(TokenKind token, InfixOperator *out) {
+    InfixOperator op;
+    switch (token) {
+    case TK_STAR: case TK_SLASH: case TK_PERCENT:
+        op = (InfixOperator){ token, 90, token }; break;
+    case TK_PLUS: case TK_MINUS:
+        op = (InfixOperator){ token, 80, token }; break;
+    case TK_SHL: case TK_USHL:
+        op = (InfixOperator){ token, 70, TK_SHL }; break;
+    case TK_SHR: case TK_USHR:
+        op = (InfixOperator){ token, 70, token }; break;
+    case TK_AMP:
+        op = (InfixOperator){ token, 60, token }; break;
+    case TK_CARET:
+        op = (InfixOperator){ token, 50, token }; break;
+    case TK_PIPE:
+        op = (InfixOperator){ token, 45, token }; break;
+    case TK_DOLLAR:
+        op = (InfixOperator){ token, 40, token }; break;
+    case TK_EQ: case TK_NE: case TK_LT: case TK_GT: case TK_LE: case TK_GE:
+        op = (InfixOperator){ token, 30, token }; break;
+    case TK_ANDAND: case TK_KW_AND:
+        op = (InfixOperator){ token, 20, TK_ANDAND }; break;
+    case TK_OROR: case TK_KW_OR:
+        op = (InfixOperator){ token, 10, TK_OROR }; break;
+    default:
+        return 0;
+    }
+    *out = op;
+    return 1;
 }
 
 static Node *pp_parse_binary(Parser *p, int min_precedence) {
     Node *left = pp_parse_unary(p);
     for (;;) {
+        InfixOperator op;
         Token *next = pp_pk(p, 0);
-        const InfixOperator *op = pp_infix_operator(next->kind);
-        if (!op || op->precedence < min_precedence) break;
+        if (!pp_infix_operator(next->kind, &op) ||
+            op.precedence < min_precedence)
+            break;
+        /* In a for header the pipe opens the loop-variable capture. */
+        if (next->kind == TK_PIPE && p->no_pipe)
+            break;
 
         Token token = *next;
         p->pos++;
         Node *node = node_new(NK_BINARY, token);
-        node->op = op->normalized;
+        node->op = op.normalized;
         node->child[0] = left;
-        /* All infix operators in the language specification are
-         * left-associative. min+1 prevents the right side from consuming
-         * another operator at the same precedence. */
-        node->child[1] = pp_parse_binary(p, op->precedence + 1);
+        /* All current infix operators are left-associative. This is explicit
+         * in the binding-power rule rather than encoded in parser layers. */
+        node->child[1] = pp_parse_binary(p, op.precedence + 1);
         left = node;
     }
     return left;

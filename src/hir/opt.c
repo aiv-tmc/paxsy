@@ -15,6 +15,7 @@ OptConfig opt_config_for_level(int level) {
     OptConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     if (level < 0 || level > 3) return cfg;
+    cfg.level = level;
     if (level == 0) return cfg;
 
     /* O1 is deliberately cheap and predictable: local/tree rewrites only. */
@@ -29,6 +30,9 @@ OptConfig opt_config_for_level(int level) {
         cfg.cfg = 1;
         cfg.gvn = 1;
         cfg.store = 1;
+        /* On by default since 1.0.4; PAXSY_NO_INLINE restores the
+         * pre-inliner behaviour for bisecting miscompiles. */
+        cfg.inliner = getenv("PAXSY_NO_INLINE") == NULL;
     }
     if (level >= 3)
         cfg.sroa = 1;
@@ -147,6 +151,9 @@ long opt_run_profile(HModule *m, const OptConfig *cfg, OptProfile *profile) {
     for (int iter = 0; iter < cfg->max_iterations; iter++) {
         long round = 0;
         if (profile) profile->rounds++;
+        /* Same-module inlining opens folding opportunities for the
+         * rest of the round. */
+        if (cfg->inliner) OPT_PROFILE_PASS(inliner, inliner_calls, inliner_changes, opt_inline(m));
         if (cfg->cfg) OPT_PROFILE_PASS(cfg, cfg_calls, cfg_changes, opt_cfg(m));
         if (cfg->prop) OPT_PROFILE_PASS(prop, prop_calls, prop_changes, opt_prop(m));
         if (cfg->gvn) OPT_PROFILE_PASS(gvn, gvn_calls, gvn_changes, opt_gvn(m));

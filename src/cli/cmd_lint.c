@@ -161,13 +161,61 @@ static void check_match_else(Diag *d, const Token *tv, int count,
     }
 }
 
-/* Every try must be followed by catch on the same chain. */
+/* A prefix `try` is sound only when the enclosing function can return
+ * the error to a caller: in a function without an error result the
+ * error is discarded, and in the entry point it propagates nowhere.
+ * Method-style `.try(...)` chains still require a matching `.catch`. */
+typedef struct FuncCtx { int start, end, is_err, is_main; } FuncCtx;
+
 static void check_catch(Diag *d, const Token *tv, int count, const char *path) {
+    FuncCtx ctx[64];
+    int nctx = 0;
+
+    /* Record each function body and whether its result carries an
+     * error (a '!' before the opening brace). */
+    for (int i = 0; i < count; i++) {
+        if (tv[i].kind != TK_KW_FUNC) continue;
+        int is_main = i + 1 < count && tv[i + 1].kind == TK_IDENT &&
+                      tv[i + 1].len == 4 &&
+                      memcmp(tv[i + 1].start, "main", 4) == 0;
+        int j = i + 1, par = 0, closed = 0;
+        for (; j < count; j++) {
+            if (tv[j].kind == TK_LPAREN) par++;
+            else if (tv[j].kind == TK_RPAREN && --par == 0) { j++; closed = 1; break; }
+            else if (tv[j].kind == TK_LBRACE) break;
+        }
+        int is_err = 0;
+        if (closed)
+            for (int k = j; k < count && tv[k].kind != TK_LBRACE; k++)
+                if (tv[k].kind == TK_BANG) is_err = 1;
+        int b = closed ? j : j;
+        while (b < count && tv[b].kind != TK_LBRACE) b++;
+        if (b >= count) break;
+        int depth = 0, e = b;
+        for (; e < count; e++) {
+            if (tv[e].kind == TK_LBRACE) depth++;
+            else if (tv[e].kind == TK_RBRACE && --depth == 0) break;
+        }
+        if (nctx < 64) ctx[nctx++] = (FuncCtx){ i, e, is_err, is_main };
+    }
+
     for (int i = 0; i < count; i++) {
         if (tv[i].kind != TK_KW_TRY) continue;
         if (!(i > 0 && tv[i - 1].kind == TK_DOT)) {
-            lint_diag(d, path, &tv[i], DK_WARNING, "try-catch",
-                      "try must be used in a call chain with catch");
+            /* Prefix try: warn when the error has nowhere to go. */
+            FuncCtx *fx = NULL;
+            for (int k = 0; k < nctx; k++)
+                if (ctx[k].start < i && i < ctx[k].end &&
+                    (!fx || ctx[k].start > fx->start))
+                    fx = &ctx[k];
+            if (!fx || !fx->is_err)
+                lint_diag(d, path, &tv[i], DK_WARNING, "try-catch",
+                          "try discards the error: the enclosing function "
+                          "does not return an error");
+            else if (fx->is_main)
+                lint_diag(d, path, &tv[i], DK_WARNING, "try-catch",
+                          "try in the entry point propagates nowhere; "
+                          "handle the error with catch");
             continue;
         }
         int j = i + 1, depth = 0;

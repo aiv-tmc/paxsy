@@ -44,6 +44,7 @@ typedef struct {
     int nbinds, capbinds;
     const HType **slot_ty;    /* slot index -> type, per function    */
     int nslots, capslots;
+    int in_async;      /* set while typing an async body */
 } TI;
 
 static void terr(TI *t, const Token *tok, const char *what) {
@@ -111,9 +112,12 @@ static const char *ttail(const char *name) {
 }
 
 static const HNode *tfind(TI *t, const char *name) {
+    /* An exact name always wins; the tail match is only a fallback
+     * for short names, and a genuinely ambiguous tail yields NULL. */
+    for (int i = 0; i < t->nbinds; i++)
+        if (strcmp(t->binds[i].name, name) == 0) return t->binds[i].decl;
     const HNode *match = NULL;
     for (int i = 0; i < t->nbinds; i++) {
-        if (strcmp(t->binds[i].name, name) == 0) return t->binds[i].decl;
         if (strcmp(ttail(t->binds[i].name), ttail(name)) == 0) {
             if (match) return NULL; /* ambiguous short type name */
             match = t->binds[i].decl;
@@ -137,13 +141,33 @@ static const HType *twider(const HType *a, const HType *b) {
         ? hty_int(w) : hty_uint(w);
 }
 
+/* A literal suffix lives on the last character of the token
+ * slice: 'U'/'u' selects the unsigned family, 'f'/'F' requests
+ * Real32. */
+static int lit_suffix(const HNode *n, char a, char b) {
+    return n->tok.len > 0 &&
+           (n->tok.start[n->tok.len - 1] == a ||
+            n->tok.start[n->tok.len - 1] == b);
+}
+
+/* Smallest unsigned width holding the magnitude of `v`. */
+static const HType *tuint_type(unsigned long long v) {
+    if (v <= 0xFFULL) return hty_uint(8);
+    if (v <= 0xFFFFULL) return hty_uint(16);
+    if (v <= 0xFFFFFFFFULL) return hty_uint(32);
+    return hty_uint(64);
+}
+
 /* Smallest signed width holding `v` (8/16/32/64), else 128. */
 static const HType *tint_type(long long v) {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         int w = 8 << i;
         if (v >= -(1LL << (w - 1)) && v <= (1LL << (w - 1)) - 1)
             return hty_int(w);
     }
+    /* Every long long value fits Int64. Avoid shifting a signed 1
+     * into its sign bit (1LL << 63), which is undefined in C. */
+    return hty_int(64);
     return hty_int(128);
 }
 
@@ -308,6 +332,24 @@ static const HType *tfield(TI *t, HNode *f) {
             f->u.index = i;
             return s->items[i]->type;
         }
+    /* A function declared with a dotted name (Type.method) acts as a
+     * static routine on the type: resolve it as a global reference so
+     * calls bind directly to the routine. */
+    {
+        char qn[300];
+        snprintf(qn, sizeof(qn), "%s.%s", ot->u.named.name, f->name);
+        const HNode *g = tfind(t, qn);
+        if (g) {
+            /* Static routine: rewrite as a direct global reference so
+             * the call binds to the routine like any other call. */
+            f->kind = HK_GLOBAL_REF;
+            f->name = hir_name(t->cur, qn);
+            f->child[0] = f->child[0] ? f->child[0]->child[0] : NULL;
+            f->u.index = 0;
+            f->type = g->type;
+            return g->type;
+        }
+    }
     return NULL;
 }
 
@@ -316,8 +358,15 @@ static const HType *twalk_expr(TI *t, HNode *n) {
     /* A preset type (boolean literals lower as constant 1/0 with
      * the Bool type already attached) wins over the smallest-width
      * integer rule. */
-    case HK_CONST_INT:    if (!n->type) n->type = tint_type(n->u.ival); break;
-    case HK_CONST_FLOAT:  n->type = hty_real(64); break;
+    case HK_CONST_INT:
+        if (!n->type)
+            n->type = lit_suffix(n, 'U', 'u')
+                ? tuint_type((unsigned long long)n->u.ival)
+                : tint_type(n->u.ival);
+        break;
+    case HK_CONST_FLOAT:
+        n->type = hty_real(lit_suffix(n, 'f', 'F') ? 32 : 64);
+        break;
     case HK_CONST_STRING: n->type = hty_ptr(&hty_char); break;
     case HK_FMT: {
         /* type every interpolated operand like any expression; the
@@ -540,6 +589,17 @@ static const HType *twalk_expr(TI *t, HNode *n) {
         int mixed = 0;
         const HType *preset = n->type;
         for (int i = 0; i < n->nitems; i++) {
+            /* Tuple context is recursive: when an outer tuple annotation
+             * expects another tuple in slot i, pass that exact element type
+             * into the nested brace literal before inferring its children.
+             * Without this, `{{1, 2}, 3}` infers the inner braces as an
+             * integer array and rejects the outer tuple. */
+            if (preset && preset->kind == HTY_TUPLE &&
+                i < preset->u.tuple.count && n->items[i] &&
+                n->items[i]->kind == HK_ARRAY_LIT &&
+                preset->u.tuple.elems[i] &&
+                preset->u.tuple.elems[i]->kind == HTY_TUPLE)
+                n->items[i]->type = preset->u.tuple.elems[i];
             twalk(t, n->items[i]);
             const HType *it = n->items[i]->type;
             if (et && it && it != et) mixed = 1;
@@ -593,6 +653,23 @@ static const HType *twalk_expr(TI *t, HNode *n) {
     case HK_NEW_CHAN: case HK_ALLOC:
         if (n->child[0]) twalk(t, n->child[0]);
         break;
+    case HK_SEND: case HK_CLOSE:
+        /* Statement-form channel operations carry no value. */
+        if (n->child[0]) twalk(t, n->child[0]);
+        if (n->child[1]) twalk(t, n->child[1]);
+        n->type = &hty_void;
+        break;
+    case HK_ASYNC:
+        /* async { ... } evaluates to chan of the block's result. The
+         * annotation pre-seeds the whole chan type in HK_LET. */
+        if (n->child[0]) {
+            t->in_async++;
+            twalk(t, n->child[0]);
+            t->in_async--;
+        }
+        if (!n->type)
+            n->type = hty_chan(&hty_void);
+        break;
     case HK_TRY:
         twalk(t, n->child[0]);
         n->type = n->child[0] && n->child[0]->type &&
@@ -628,8 +705,13 @@ static const HType *twalk_expr(TI *t, HNode *n) {
         break;
     }
     case HK_AWAIT:
+        /* await ch receives the channel element type. */
         twalk(t, n->child[0]);
-        n->type = hty_int(64);               /* async slot result */
+        {
+            const HType *ct = n->child[0] ? n->child[0]->type : NULL;
+            n->type = ct && ct->kind == HTY_CHAN ? ct->u.chan.elem
+                                                 : hty_int(64);
+        }
         break;
     case HK_ERR_VAL:
         twalk(t, n->child[0]);
@@ -655,6 +737,30 @@ static const HType *twalk_expr(TI *t, HNode *n) {
         if (n->child[2]) twalk(t, n->child[2]);
         n->type = (n->flags & HF_EXPR) && n->nitems > 0
             ? n->items[0]->child[1]->type : &hty_void;
+        break;
+    }
+    case HK_SELECT: {
+        /* Receive arms bind the channel's element type into the arm
+         * slot before the arm body is typed, mirroring the catch
+         * binding's Int64 pre-seeding. */
+        for (int i = 0; i < n->nitems; i++) {
+            HNode *a = n->items[i];
+            if (a->child[0]) {
+                twalk(t, a->child[0]);
+                if (a->name && a->u.index >= 0) {
+                    const HType *ct = a->child[0]->type;
+                    tset(t, a->u.index,
+                         ct && ct->kind == HTY_CHAN ? ct->u.chan.elem
+                                                    : hty_int(64));
+                }
+            } else {
+                twalk(t, a->child[1]);
+                twalk(t, a->child[2]);
+            }
+            twalk(t, a->child[3]);
+        }
+        if (n->child[3]) twalk(t, n->child[3]);
+        n->type = &hty_void;
         break;
     }
     default:
@@ -702,24 +808,21 @@ static void twalk(TI *t, HNode *n) {
             if (n->type && n->type->kind == HTY_TUPLE &&
                 n->child[1]->kind == HK_ARRAY_LIT)
                 n->child[1]->type = n->type;
+            /* The chan constructor takes its element type from the
+             * annotation; an async block takes its whole chan type. */
+            if (n->type && n->type->kind == HTY_CHAN &&
+                (n->child[1]->kind == HK_NEW_CHAN ||
+                 n->child[1]->kind == HK_ASYNC))
+                n->child[1]->type = n->type;
             twalk(t, n->child[1]);
             /* an annotated array let retypes its literal so the
              * element width follows the annotation, not the
              * smallest-literal-width rule */
-            if (getenv("PAXSY_TDBG"))
-                fprintf(stderr, "[let '%s'] dst kind=%d src kind=%d\n",
-                        n->name ? n->name : "?", n->type ? (int)n->type->kind : -9,
-                        n->child[1]->type ? (int)n->child[1]->type->kind : -9);
             int error_constructor = n->child[1]->kind == HK_ERR_VAL &&
                 n->type && n->type->kind == HTY_ERROR;
             if (error_constructor) n->child[1]->type = n->type;
             if (n->type && n->child[1]->type && !error_constructor &&
                 !tassignable(n->type, n->child[1]->type)) {
-                if (getenv("PAXSY_TDBG"))
-                    fprintf(stderr, "[let '%s'] dst kind=%d "
-                            "src kind=%d\n", n->name ? n->name : "?",
-                            (int)n->type->kind,
-                            (int)n->child[1]->type->kind);
                 diag_report_detail(t->diag, DK_ERROR,
                     n->child[1]->tok.path ? n->child[1]->tok.path :
                         (n->tok.path ? n->tok.path : "<tyinfer>"),
@@ -791,6 +894,13 @@ static void twalk(TI *t, HNode *n) {
         n->type = &hty_void;
         break;
     case HK_RETURN: {
+        /* A return inside an async body yields the block's result value;
+         * the enclosing function's return contract does not apply. */
+        if (t->in_async) {
+            if (n->child[0]) twalk_expr(t, n->child[0]);
+            n->type = &hty_void;
+            break;
+        }
         const HType *expected = t->cur_fn ? t->cur_fn->type : NULL;
         const HType *actual = NULL;
         if (n->child[0]) actual = twalk_expr(t, n->child[0]);

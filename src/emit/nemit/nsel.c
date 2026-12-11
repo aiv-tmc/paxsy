@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "common.h"
 #include "nsel.h"
 
@@ -7,8 +8,8 @@ char *sm_strdup(const char *s);  /* sema: owned string copy */
  * nsel.c - per-function instruction selection and the built-in x86-64
  * assembler. nsel_func() lays out the frame: it scans the body for
  * local slots, records each slot's byte size and its negative offset
- * below rbp, spills the incoming argument registers into the
- * parameter slots above rbp, dispatches the body and closes with one
+ * below rbp, copies incoming arguments into private parameter slots
+ * inside that frame, dispatches the body and closes with one
  * shared epilogue label. nasm_stmt() assembles an inline-asm
  * statement directly into the code buffer through the same
  * label/fixup machinery as the rest of the backend: no external
@@ -58,6 +59,17 @@ static int nis_main(const HNode *f) {
     return len > 6 && strcmp(f->name + len - 6, "::main") == 0;
 }
 
+/* Find out whether a function uses defer and how deeply its blocks nest.
+ * Only functions that contain HK_DEFER pay for the chain. */
+static void nscan_defer(const HNode *n, int depth, int *has, int *maxd) {
+    if (!n) return;
+    if (n->kind == HK_DEFER) *has = 1;
+    if (n->kind == HK_BLOCK && depth > *maxd) *maxd = depth;
+    int d = n->kind == HK_BLOCK ? depth + 1 : depth;
+    for (int k = 0; k < 4; k++) nscan_defer(n->child[k], d, has, maxd);
+    for (int k = 0; k < n->nitems; k++) nscan_defer(n->items[k], d, has, maxd);
+}
+
 void nsel_func(NSel *s, const HNode *f) {
     NXBuf *b = s->text;
     int lbl = -1;
@@ -75,6 +87,18 @@ void nsel_func(NSel *s, const HNode *f) {
      * the epilogue by default; catch binds a handler label around its
      * callee */
     s->err_lbl = s->ep;
+    s->has_def = 0;
+    s->dmax = 0;
+    s->ndef = 0;
+    s->blkdepth = -1;
+    s->cur_mrk = -1;
+    nscan_defer(f->child[3], 0, &s->has_def, &s->dmax);
+    for (int k = 0; k < 16; k++) {
+        s->brk_mrk[k] = INT_MIN;
+        s->cont_mrk[k] = INT_MIN;
+        s->named[k].mrk = INT_MIN;
+    }
+    s->maxslot = maxslot;
     int cap = maxslot + 2;
     if (cap < 1) cap = 1;
     if (cap > s->lcap) {
@@ -84,32 +108,52 @@ void nsel_func(NSel *s, const HNode *f) {
     }
     for (int k = 0; k < cap; k++) { s->lsz[k] = 0; s->loff[k] = 0; }
     nscan_sizes(s, f->child[3]);
+    /* Parameters get their own slots at rbp-8, rbp-16, ... . Local
+     * slots follow them. The old positive-offset scheme wrote register
+     * parameters into the caller's outgoing-argument area; when a
+     * caller kept a left operand on the stack across a nested call, the
+     * callee silently overwrote that operand. */
+    long param_bytes = (long)f->nitems * 8;
     {
-        int off = 0;
+        long off = param_bytes;
         for (int k = 0; k < cap; k++) {
             int sz = s->lsz[k] > 0 ? s->lsz[k] : 8;
             off += (sz + 7) & ~7;
-            s->loff[k] = -off;
+            s->loff[k] = -(int)off;
+        }
+        if (s->has_def) {
+            off += 8;
+            s->drsp = -(int)off;
+            off += 8;
+            s->dhead = -(int)off;
+            off += 8 * (long)(s->dmax + 2);
+            s->dmark_base = -(int)off;
         }
     }
     static const NXReg argreg[6] = { NRDI, NRSI, NRDX, NRCX, NR8, NR9 };
     nx_def(b, lbl);
     nx_push(b, NRBP);
     nx_mov_rr(b, NRBP, NRSP);
-    /* stack arguments (beyond the sixth) must be copied out of the
-     * incoming stack-arg area first: the register saves below reuse
-     * those very addresses for the register parameters */
+    long bytes = param_bytes - s->loff[cap - 1];
+    if (s->has_def && -s->dmark_base > bytes) bytes = -s->dmark_base;
+    bytes = (bytes + 15) & ~15L;
+    s->scratch_base = bytes;
+    bytes += 4096;
+    if (bytes) nx_sub_ri(b, NRSP, (int32_t)bytes);
+    s->frame_bytes = (int)bytes;
+    if (s->has_def) {
+        nx_xor_rr(b, NRAX, NRAX);
+        nx_mov_mr(b, NRBP, s->dhead, NRAX);
+    }
+    /* Incoming stack arguments remain at positive rbp offsets. Copy
+     * them into the private parameter slots after allocating the frame;
+     * register arguments are saved alongside them. */
     for (int i = 6; i < f->nitems; i++) {
         nx_mov_rm(b, NRAX, NRBP, 16 + 8 * (i - 6));
         nx_mov_mr(b, NRBP, nparam_off(i), NRAX);
     }
     for (int i = 0; i < f->nitems && i < 6; i++)
         nx_mov_mr(b, NRBP, nparam_off(i), argreg[i]);
-    int bytes = -s->loff[cap - 1];
-    bytes = (bytes + 15) & ~15;
-    s->scratch_base = bytes;
-    bytes += 4096;
-    if (bytes) nx_sub_ri(b, NRSP, bytes);
     nstmt(s, f->child[3]);
     /* A successful error-returning function reports code 0; the
      * zeroing sits before the epilogue label so that 'error' returns
@@ -122,6 +166,80 @@ void nsel_func(NSel *s, const HNode *f) {
     nx_mov_rr(b, NRSP, NRBP);
     nx_pop(b, NRBP);
     nx_ret(b);
+    /* Deferred bodies run out of line; chain entries point at their
+     * stubs. A stub keeps the defining frame's rbp, so the body's
+     * local accesses resolve against the live frame. */
+    for (int k = 0; k < s->ndef; k++) {
+        nx_def(b, s->d_lbl[k]);
+        /* The body may lower rsp for scratch buffers and relies on the
+         * function epilogue to restore it; a stub has no such epilogue,
+         * so the entry rsp is saved and restored by hand. */
+        nx_push(b, NRSP);
+        nx_pop(b, NRAX);
+        nx_mov_mr(b, NRBP, s->drsp, NRAX);
+        nstmt(s, s->d_body[k]);
+        nx_mov_rm(b, NRAX, NRBP, s->drsp);
+        nx_mov_rr(b, NRSP, NRAX);
+        nx_ret(b);
+    }
+    /* Channel lock primitives (prototypes declared by std::chanrt):
+     * emitted once, at the end of the first function. */
+    {
+        extern void nemit_pxlock(NSel *s, NXBuf *b, const char *name, int is_lock);
+        nemit_pxlock(s, b, "__px_lock", 1);
+        nemit_pxlock(s, b, "__px_unlock", 0);
+        {
+            extern void nemit_fuwait(NSel *s, NXBuf *b);
+            nemit_fuwait(s, b);
+        }
+        {
+            extern void nemit_spawnraw(NSel *s, NXBuf *b);
+            nemit_spawnraw(s, b);
+        }
+    /* Routine and async stubs: each runs the body on its own stack with
+     * the parent's frame layout (bodies were lowered in the parent's
+     * local-index space), then exits the thread. */
+    for (int k = 0; k < s->rt_n; k++) {
+        int ep = nx_label(b), saved_ep = s->ep, saved_err = s->err_lbl;
+        nx_def(b, s->rt_lbl[k]);
+        int ns = s->maxslot + 1;
+        nx_push(b, NRBP);
+        nx_mov_rr(b, NRBP, NRSP);
+        nx_sub_ri(b, NRSP, s->rt_frame[k]);
+        /* Copy the parent's local slots (rsi = parent frame base, valid
+         * across the clone thanks to CLONE_VM) so captured variables
+         * read the values they had at spawn time. */
+        for (int q = 0; q < ns; q++) {
+            nx_mov_rm(b, NRAX, NRSI, s->loff[q]);
+            nx_mov_mr(b, NRBP, s->loff[q], NRAX);
+        }
+        if (s->has_def) {
+            nx_xor_rr(b, NRAX, NRAX);
+            nx_mov_mr(b, NRBP, s->dhead, NRAX);
+        }
+        if (s->rt_flags[k] & 1)
+            nx_mov_mr(b, NRBP, s->rt_chan[k], NRDI);
+        s->ep = ep;
+        s->err_lbl = ep;
+        nstmt(s, s->rt_body[k]);
+        nx_def(b, ep);
+        if (s->rt_flags[k] & 1) {
+            int fs = nrt_find(s, "std::chanrt::px_chan_send");
+            nx_mov_mr(b, NRBP, s->rt_val[k], NRAX);
+            if (fs >= 0) {
+                nx_mov_rm(b, NRDI, NRBP, s->rt_chan[k]);
+                nx_lea(b, NRSI, NRBP, s->rt_val[k]);
+                nx_call(b, s->fn[fs].lbl);
+            }
+        }
+        nx_mov_ri(b, NRAX, 60);
+        nx_xor_rr(b, NRDI, NRDI);
+        nx_b(b, 0x0F); nx_b(b, 0x05);
+        s->ep = saved_ep;
+        s->err_lbl = saved_err;
+    }
+    s->rt_n = 0;
+    }
 }
 
 /* The built-in assembler. Instructions are separated by ';' or by
@@ -525,9 +643,9 @@ static void ninsn(NSel *s, const HNode *n, char *line) {
             ndfixup(s, n, pos, sym1);
         }
         else if (k0 == 3 && k1 == 1 && !b1) {
-            /* mov [sym], r: RIP-relative store. */
-            nx_b(b, 0x48); nx_b(b, 0x89);
-            nx_b(b, (uint8_t)(0x05 | (r1 << 3)));
+            /* mov [sym], r: RIP-relative store; r8-r15 need REX.R. */
+            nx_b(b, (uint8_t)(0x48 | (r1 >= 8 ? 4 : 0))); nx_b(b, 0x89);
+            nx_b(b, (uint8_t)(0x05 | ((r1 & 7) << 3)));
             uint32_t pos = (uint32_t)b->len;
             nx_b(b, 0); nx_b(b, 0); nx_b(b, 0); nx_b(b, 0);
             ndfixup(s, n, pos, sym0);

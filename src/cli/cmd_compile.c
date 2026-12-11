@@ -1,4 +1,7 @@
+
+
 #define _POSIX_C_SOURCE 200809L
+#include <pthread.h>
 #include "common.h"
 #include "commands.h"
 #include "cli.h"
@@ -76,6 +79,78 @@ static void profile_add(double *total, struct timespec begin) {
     *total += compile_elapsed(begin, end);
 }
 
+
+typedef struct {
+    const SrcList *srcs;
+    const Cli *cli;
+    Analysis *as;
+    int begin, end;
+    int failed;
+} ParseJob;
+
+static void *parse_job(void *arg) {
+    ParseJob *j = (ParseJob *)arg;
+    for (int i = j->begin; i < j->end; i++) {
+        Diag front;
+        diag_init(&front, j->cli->max_errors);
+        front.suppress_warnings = j->cli->ignore_warnings;
+        int rc = pipeline_parse(j->srcs->paths[i], j->cli, &front, &j->as[i]);
+        if (j->cli->werror && diag_warning_count(&front)) rc = 1;
+        diag_free(&front);
+        if (rc) { j->failed = 1; return NULL; }
+    }
+    return NULL;
+}
+
+/* Parse every source with up to cli->threads workers (1 = serial). */
+static int parse_sources_par2(const SrcList *srcs, const Cli *cli, Analysis *as,
+                              double *source_time, double *lex_time,
+                              double *parse_time) {
+    int n = srcs->count, threads = cli->threads;
+    if (threads <= 1 || n <= 1) {
+        for (int i = 0; i < n; i++) {
+            Diag front;
+            diag_init(&front, cli->max_errors);
+            front.suppress_warnings = cli->ignore_warnings;
+            int rc = pipeline_parse(srcs->paths[i], cli, &front, &as[i]);
+            if (cli->werror && diag_warning_count(&front)) rc = 1;
+            diag_free(&front);
+            if (rc) return -(i + 1);
+        }
+        return n;
+    }
+    if (threads > n) threads = n;
+    if (threads > 64) threads = 64;
+    pthread_t tids[64];
+    ParseJob jobs[64];
+    int per = (n + threads - 1) / threads, nj = 0;
+    for (int t = 0; t < threads; t++) {
+        int b = t * per, e = b + per;
+        if (b >= n) break;
+        if (e > n) e = n;
+        jobs[nj] = (ParseJob){ srcs, cli, as, b, e, 0 };
+        if (pthread_create(&tids[nj], NULL, parse_job, &jobs[nj]) != 0) {
+            parse_job(&jobs[nj]);
+            tids[nj] = 0;
+        }
+        nj++;
+    }
+    int parsed = 0, failed = 0;
+    for (int t = 0; t < nj; t++) {
+        if (tids[t]) pthread_join(tids[t], NULL);
+        if (jobs[t].failed) failed = 1;
+        parsed += jobs[t].end - jobs[t].begin;
+    }
+    if (cli->profile)
+        for (int i = 0; i < n; i++) {
+            *source_time += as[i].source_seconds;
+            *lex_time += as[i].lex_seconds;
+            *parse_time += as[i].parse_seconds;
+        }
+    if (failed) return -(parsed + 1);
+    return parsed;
+}
+
 int compile_executable(Cli *cli, const char *root,
                        const char *cfg, SrcList *srcs) {
     char name[128];
@@ -102,23 +177,8 @@ int compile_executable(Cli *cli, const char *root,
         diag_free(&d);
         return 1;
     }
-    int parsed = 0;
-    for (int i = 0; i < srcs->count; i++) {
-        Diag front;
-        diag_init(&front, cli->max_errors);
-        front.suppress_warnings = cli->ignore_warnings;
-        if (cli->verbose) printf("checking %s\n", srcs->paths[i]);
-        int parse_rc = pipeline_parse(srcs->paths[i], cli, &front, &as[i]);
-        if (cli->werror && diag_warning_count(&front)) parse_rc = 1;
-        diag_free(&front);
-        if (cli->profile) {
-            source_time += as[i].source_seconds;
-            lex_time += as[i].lex_seconds;
-            parse_time += as[i].parse_seconds;
-        }
-        if (parse_rc) { rc = 1; break; }
-        parsed++;
-    }
+    int parsed = parse_sources_par2(srcs, cli, as, &source_time, &lex_time, &parse_time);
+    if (parsed < 0) { rc = 1; parsed = -parsed - 1; }
     if (parsed == srcs->count) {
         if (cli->profile) clock_gettime(CLOCK_MONOTONIC, &phase_begin);
         if (paxsy_sema_project(as, parsed, &d) != 0) rc = 1;
@@ -157,11 +217,11 @@ int compile_executable(Cli *cli, const char *root,
     }
     if (rc == 1 && diag_error_count(&d) == 0 && cli->dump_hir)
         for (int i = 0; i < nmods; i++) hir_dump(mods[i], stdout);
-    if (rc == 1 && diag_error_count(&d) == 0)
-    for (int i = 0; i < nmods; i++) {
-        /* Optimise the typed HIR before the backend sees it. */
+    /* Optimisation level is project configuration, so it is validated once
+     * instead of being reparsed and re-diagnosed for every module. */
+    int opt_level = 3;
+    if (rc == 1) {
         char optimization[32] = "3";
-        int opt_level = 3;
         if (toml_get(cfg, "build", "optimization", optimization,
                      sizeof(optimization))) {
             char *end = NULL;
@@ -170,10 +230,14 @@ int compile_executable(Cli *cli, const char *root,
                 parsed_level < 0 || parsed_level > 3) {
                 diag_report(&d, DK_ERROR, "<config>", 0, 0,
                             "build.optimization must be an integer from 0 to 3");
-                parsed_level = 0;
+                parsed_level = 3;
             }
             opt_level = (int)parsed_level;
         }
+    }
+    if (rc == 1 && diag_error_count(&d) == 0)
+    for (int i = 0; i < nmods; i++) {
+        /* Optimise the typed HIR before the backend sees it. */
         OptConfig ocfg = opt_config_for_level(opt_level);
         /* PAXSY_NO_OPT=1 disables the pipeline (A/B benchmarking). */
         if (getenv("PAXSY_NO_OPT")) ocfg.max_iterations = 0;

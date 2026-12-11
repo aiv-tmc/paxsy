@@ -27,6 +27,26 @@ func main(): Void {
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "14|20|8|12|13|16\n")
 
+    def test_pratt_parser_handles_long_mixed_left_associative_chains(self):
+        project = self.init_demo()
+        source = '''
+use std::inout;
+func main(): Void {
+    let a = 100 - 20 - 3 - 2;
+    let b = 2 + 3 * 4 << 1;
+    let c = 64 >> 2 + 1;
+    let d = 1 $ 2 & 3 ^ 4;
+    let e = true or false and false;
+    std::inout::println("{a}|{b}|{c}|{d}|{e}");
+}
+'''
+        (project / "src" / "main.px").write_text(source)
+        result = run_paxsy("build", cwd=project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = run_paxsy("run", cwd=project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "75|28|8|7|true\n")
+
     def test_comparison_operators_share_precedence(self):
         project = self.init_demo()
         source = '''

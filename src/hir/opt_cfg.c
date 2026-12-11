@@ -3,6 +3,7 @@
 #include <limits.h>
 #include "hir.h"
 #include "opt.h"
+#include "stdpath.h"
 
 /* Structured statement-level CFG shared by reachability, dominator, and
  * scalar-local SSA analysis. Expressions remain attached to their owning
@@ -694,9 +695,19 @@ static void ssa_expr_uses(SSA *s, SSABlock *b, HNode *n) {
 
 static void ssa_scan_max_slot(HNode *n, int *max_slot) {
     if (!n) return;
+    /* Every node kind whose u.index addresses a frame slot must be
+     * counted here: an unseen slot undersizes the rename/phi arrays
+     * and the pass walks out of bounds. Keep in sync with icln's
+     * remap set in opt_inline.c. */
     if ((n->kind == HK_LOCAL || n->kind == HK_PARAM ||
-         n->kind == HK_LET || n->kind == HK_FOR) &&
+         n->kind == HK_LET || n->kind == HK_FOR ||
+         n->kind == HK_CATCH) &&
         n->u.index > *max_slot) *max_slot = n->u.index;
+    if (n->kind == HK_SELECT)
+        for (int i = 0; i < n->nitems; i++)
+            if (n->items[i] && n->items[i]->name &&
+                n->items[i]->u.index > *max_slot)
+                *max_slot = n->items[i]->u.index;
     for (int i = 0; i < 4; ++i) ssa_scan_max_slot(n->child[i], max_slot);
     for (int i = 0; i < n->nitems; ++i) ssa_scan_max_slot(n->items[i], max_slot);
 }
@@ -2520,7 +2531,14 @@ static int ssa_build_verify(HModule *m, HNode *fn, CFG *g, int entry, long *rewr
             *rewrites += ssa_sink_single_use_expr(m, fn, &s);
             *rewrites += ssa_eliminate_dead_defs(fn, &s);
         }
-        ssa_dump(&s, fn->name);
+        {
+            /* The dump is a project debugging aid; skip library
+             * internals so analyses stay readable. */
+            char pkg[16];
+            const char *srcp = fn->tok.path ? fn->tok.path : "";
+            if (std_pkg_prefix(srcp, pkg, sizeof(pkg)) != 0)
+                ssa_dump(&s, fn->name);
+        }
     }
     ssa_free(&s);
     return ok;

@@ -14,6 +14,8 @@
 #include "dump.h"
 #include "pipeline.h"
 #include "srcdir.h"
+#include "stdpath.h"
+#include "fsutil.h"
 #include "tar.h"
 #include "toml.h"
 #include "color.h"
@@ -53,7 +55,7 @@ static int load_quality_options(const char *root, Cli *options) {
  *   bench    measure lexer throughput per file;
  *   test     compile *_test.px files and list the discovered tests.
  * An archive carries one text dump per input file plus a build
- * report; see docs/ToolchainUserManual.md. Source discovery goes through srcdir, so
+ * report; see docs/lang/ToolchainUserManual.md. Source discovery goes through srcdir, so
  * the member order of an archive is identical between runs.
  */
 
@@ -264,6 +266,80 @@ int cmd_bench(const Cli *cli) {
                median > 0 ? tokens / (median / 1000.0) : 0);
         total_ms += median;
         total_tokens += tokens;
+
+        /* End-to-end pass: sources defining main are built and timed. */
+        {
+            char text[65536];
+            size_t got = 0;
+            FILE *pf = fopen(srcs.paths[i], "rb");
+            if (pf) {
+                got = fread(text, 1, sizeof(text) - 1, pf);
+                fclose(pf);
+            }
+            text[got] = 0;
+            if (strstr(text, "func main(") || strstr(text, "func main (")) {
+                char bdir[PAXSY_PATH_MAX], exe_self[1024], cmd[2048],
+                     binpath[PAXSY_PATH_MAX];
+                snprintf(bdir, sizeof(bdir), "%s/target/.paxbench-%d",
+                         root, i);
+                snprintf(cmd, sizeof(cmd),
+                         "rm -rf '%s' && mkdir -p '%s/src'", bdir, bdir);
+                if (system(cmd) == 0) {
+                    char tp[PAXSY_PATH_MAX], mp[PAXSY_PATH_MAX];
+                    snprintf(tp, sizeof(tp), "%s/bench.toml", bdir);
+                    snprintf(mp, sizeof(mp), "%s/src/main.px", bdir);
+                    FILE *tf = fopen(tp, "w");
+                    if (tf) {
+                        fputs("[project]\nname = \"paxbench\"\n"
+                              "version = \"0.1.0\"\n"
+                              "[build]\ntarget = \"native\"\n", tf);
+                        fclose(tf);
+                    }
+                    fs_copy_file(srcs.paths[i], mp);
+                    ssize_t elen = readlink("/proc/self/exe", exe_self,
+                                            sizeof(exe_self) - 1);
+                    double build_ms = 0.0, run_ms = 0.0;
+                    long size = 0;
+                    int bok = 0;
+                    if (elen > 0) {
+                        struct timespec t0, t1;
+                        exe_self[elen] = 0;
+                        snprintf(cmd, sizeof(cmd),
+                                 "'%s' build '%s' > /dev/null 2>&1",
+                                 exe_self, bdir);
+                        clock_gettime(CLOCK_MONOTONIC, &t0);
+                        bok = (system(cmd) == 0);
+                        clock_gettime(CLOCK_MONOTONIC, &t1);
+                        build_ms = (t1.tv_sec - t0.tv_sec) * 1000.0 +
+                                   (t1.tv_nsec - t0.tv_nsec) / 1e6;
+                    }
+                    snprintf(binpath, sizeof(binpath), "%s/build/paxbench", bdir);
+                    struct stat st;
+                    if (bok && stat(binpath, &st) == 0) {
+                        int ns = iterations < 16 ? iterations : 16;
+                        double samples[16];
+                        size = (long)st.st_size;
+                        for (int n = 0; n < ns; n++) {
+                            struct timespec t0, t1;
+                            snprintf(cmd, sizeof(cmd),
+                                     "'%s' > /dev/null 2>&1", binpath);
+                            clock_gettime(CLOCK_MONOTONIC, &t0);
+                            (void)system(cmd);
+                            clock_gettime(CLOCK_MONOTONIC, &t1);
+                            samples[n] = (t1.tv_sec - t0.tv_sec) * 1000.0 +
+                                         (t1.tv_nsec - t0.tv_nsec) / 1e6;
+                        }
+                        qsort(samples, (size_t)ns, sizeof(samples[0]),
+                              bench_double_cmp);
+                        run_ms = samples[ns / 2];
+                        printf("     %-24s    build %8.3f ms (%ld bytes),"
+                               " run %8.3f ms\n", base, build_ms, size, run_ms);
+                    }
+                    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", bdir);
+                    (void)system(cmd);
+                }
+            }
+        }
         source_free(&src);
     }
     printf("\nbench result: %d files, %ld tokens, %.3f ms total\n",
@@ -273,16 +349,18 @@ int cmd_bench(const Cli *cli) {
     return 0;
 }
 
-/* Compile test sources and report discoveries in the same restrained,
- * line-oriented style used by Cargo and Python's unittest runner. Test
- * bodies are not executed yet: the current language test command is a
- * compile/discovery gate, so each row says "compiled", never "passed". */
+/* Compile test sources, execute the discovered tests in one generated
+ * runner, and report results in the same restrained, line-oriented
+ * style used by Cargo and Python's unittest runner. */
+typedef struct TestEntry { char file[96]; char name[128]; } TestEntry;
+
 int cmd_test(const Cli *cli) {
     const char *root = cli->path ? cli->path : ".";
     Cli options = *cli;
     char cfg[PAXSY_PATH_MAX], test_dir[PAXSY_PATH_MAX], configured[256];
     SrcList srcs = {0};
-    int total = 0, failed = 0, files_ok = 0;
+    int total = 0, failed = 0, files_ok = 0, ntests = 0;
+    TestEntry entries[256];
     if (load_quality_options(root, &options) != 0) return 2;
     if (toml_find(root, cfg, sizeof(cfg)) != 0) {
         fprintf(stderr, "no configuration file in '%s'\n", root);
@@ -324,17 +402,128 @@ int cmd_test(const Cli *cli) {
             Node *fn = a.ast->items[f];
             if (fn->kind == NK_FUNC && fn->name &&
                 strncmp(fn->name, "test_", 5) == 0) {
-                printf("test %s::%s ... compiled\n", base, fn->name);
+                if (ntests < 256) {
+                    snprintf(entries[ntests].file, sizeof(entries[ntests].file),
+                             "%s", base);
+                    snprintf(entries[ntests].name, sizeof(entries[ntests].name),
+                             "%s", fn->name);
+                    ntests++;
+                }
                 n++;
             }
         }
+        (void)n;
         if (n == 0) printf("test %-28s ... no test functions\n", base);
         total += n;
         files_ok++;
         analysis_release(&a);
         diag_free(&d);
     }
+    if (failed == 0 && total > 0) {
+        /* Build one runner that calls every discovered test in order and
+         * prints a marker before and after each call, then execute it. */
+        char rdir[PAXSY_PATH_MAX], toml_path[PAXSY_PATH_MAX],
+             runner[PAXSY_PATH_MAX], out_path[PAXSY_PATH_MAX], syscmd[1024];
+        snprintf(rdir, sizeof(rdir), "%s/target/.paxtest", root);
+        snprintf(toml_path, sizeof(toml_path), "%s/paxtest.toml", rdir);
+        snprintf(runner, sizeof(runner), "%s/src", rdir);
+        snprintf(out_path, sizeof(out_path), "%s/out.txt", rdir);
+        {
+            /* Copy test sources into the runner project, then generate main. */
+            int ok = 1;
+            char mk[1024];
+            snprintf(mk, sizeof(mk), "rm -rf '%s' && mkdir -p '%s'", rdir, runner);
+            if (system(mk) != 0) ok = 0;
+            FILE *tf = ok ? fopen(toml_path, "w") : NULL;
+            if (tf) {
+                fputs("[project]\nname = \"paxtest\"\nversion = \"0.1.0\"\n[build]\ntarget = \"native\"\n", tf);
+                fclose(tf);
+            } else ok = 0;
+            if (ok) {
+                /* All test sources share one scope inside the runner, so
+                 * the generated main can call every test directly. */
+                char mp[PAXSY_PATH_MAX];
+                snprintf(mp, sizeof(mp), "%s/main.px", runner);
+                FILE *m = fopen(mp, "w");
+                if (m) {
+                    fputs("/*\n * Generated by `paxsy test`.\n */\nuse std::inout;\n\n", m);
+                    for (int i = 0; ok && i < srcs.count; i++) {
+                        FILE *t;
+                        char pkg[16];
+                        /* Standard-library dependencies compile as their
+                         * own modules; only the test sources join the
+                         * runner, otherwise their declarations would be
+                         * duplicated. */
+                        if (std_pkg_prefix(srcs.paths[i], pkg,
+                                           sizeof(pkg)) == 0)
+                            continue;
+                        t = fopen(srcs.paths[i], "r");
+                        if (!t) { ok = 0; break; }
+                        char buf[8192];
+                        size_t nread;
+                        while ((nread = fread(buf, 1, sizeof(buf), t)) > 0)
+                            if (fwrite(buf, 1, nread, m) != nread) { ok = 0; break; }
+                        fclose(t);
+                        fputs("\n", m);
+                    }
+                    if (ok) {
+                        fputs("\nfunc main(): Void {\n", m);
+                        for (int i = 0; i < ntests; i++)
+                            fprintf(m, "    std::inout::print(\"PAXTEST %d %s::%s\\n\");\n    %s();\n    std::inout::print(\"PAXPASS %d\\n\");\n",
+                                    i, entries[i].file, entries[i].name, entries[i].name, i);
+                        fputs("    std::inout::print(\"PAXTEST-DONE\\n\");\n}\n", m);
+                    }
+                    fclose(m);
+                } else ok = 0;
+            }
+            if (ok) {
+                Cli sub = *cli;
+                sub.path = rdir;
+                if (cmd_build(&sub) == 0) {
+                    char bin[PAXSY_PATH_MAX];
+                    snprintf(bin, sizeof(bin), "%s/build/paxtest", rdir);
+                    snprintf(syscmd, sizeof(syscmd), "'%s' > '%s' 2>&1", bin, out_path);
+                    int rc = system(syscmd);
+                    int *passed = calloc((size_t)(ntests > 0 ? ntests : 1), sizeof(int));
+                    FILE *o = fopen(out_path, "r");
+                    char line[512];
+                    int ran = 0;
+                    if (o) {
+                        while (fgets(line, sizeof(line), o)) {
+                            int idx;
+                            if (sscanf(line, "PAXPASS %d", &idx) == 1 &&
+                                idx >= 0 && idx < ntests)
+                                passed[idx] = 1, ran++;
+                        }
+                        fclose(o);
+                    }
+                    printf("\n");
+                    for (int i = 0; i < ntests; i++) {
+                        printf("test %s::%s ... %s\n", entries[i].file,
+                               entries[i].name,
+                               passed[i] ? "passed" : "FAILED");
+                        if (!passed[i]) failed++;
+                    }
+                    if (rc != 0 && ran < ntests)
+                        printf("note: the test run aborted (exit %d); "
+                               "tests after the last reported pass did not run\n", rc);
+                    free(passed);
+                } else {
+                    printf("test runner build failed\n");
+                    failed++;
+                }
+            } else {
+                printf("test runner setup failed\n");
+                failed++;
+            }
+            if (getenv("PAXSY_KEEP_TESTDIR") == NULL) {
+                snprintf(syscmd, sizeof(syscmd), "rm -rf '%s'", rdir);
+                (void)system(syscmd);
+            }
+        }
+    }
     srclist_free(&srcs);
+
     printf("\ntest result: %s; %d discovered, %d source files compiled, %d failed\n",
            failed ? "FAILED" : "ok", total, files_ok, failed);
     if (total == 0 && failed == 0)

@@ -36,6 +36,7 @@ static const struct {
     { "case", TK_KW_CASE },       { "break", TK_KW_BREAK },
     { "continue", TK_KW_CONTINUE }, { "pass", TK_KW_PASS },
     { "return", TK_KW_RETURN },   { "defer", TK_KW_DEFER },
+    { "errdefer", TK_KW_ERRDEFER },
     { "volatile", TK_KW_VOLATILE }, { "routine", TK_KW_ROUTINE },
     { "async", TK_KW_ASYNC },     { "await", TK_KW_AWAIT },
     { "select", TK_KW_SELECT },   { "on", TK_KW_ON },

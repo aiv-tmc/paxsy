@@ -241,6 +241,22 @@ void nx_call(NXBuf *b, int l) { nx_b(b, 0xE8); nx_imm32(b, 0); nx_fixup(b, l); }
 
 void nx_jmp(NXBuf *b, int l)  { nx_b(b, 0xE9); nx_imm32(b, 0); nx_fixup(b, l); }
 
+void nx_call_r(NXBuf *b, int r) {
+    /* call r/m64 with a register target: REX.B + FF /2, mod = 3. */
+    nx_b(b, (uint8_t)(r >= 8 ? 0x41 : 0x40));
+    nx_b(b, 0xFF);
+    nx_b(b, (uint8_t)(0xD0 | (r & 7)));
+}
+
+void nx_lea_rip(NXBuf *b, int r, int l) {
+    /* lea r64, [rip + rel32] — RIP-relative address of a local label. */
+    nx_b(b, (uint8_t)(0x48 | (r >= 8 ? 4 : 0)));
+    nx_b(b, 0x8D);
+    nx_b(b, (uint8_t)(0x05 | ((r & 7) << 3)));
+    nx_imm32(b, 0);
+    nx_fixup(b, l);
+}
+
 void nx_jcc(NXBuf *b, int cc, int l) {
     nx_b(b, 0x0F);
     nx_b(b, (uint8_t)(0x80 + cc));
@@ -293,6 +309,21 @@ void nx_mov32_rm(NXBuf *b, NXReg d, NXReg base, int32_t disp) {
     rex(b, 0, d > 7, 0, base > 7);
     nx_b(b, 0x8B);
     modrm_mem(b, d, base, disp);
+}
+
+/* Stores the low byte of a register at base+disp. */
+void nx_mov8_mr(NXBuf *b, NXReg base, int32_t disp, NXReg s) {
+    rex(b, 0, s > 7, 0, base > 7);
+    nx_b(b, 0x88);
+    modrm_mem(b, s, base, disp);
+}
+
+/* Stores the low 16 bits of a register at base+disp. */
+void nx_mov16_mr(NXBuf *b, NXReg base, int32_t disp, NXReg s) {
+    nx_b(b, 0x66);
+    rex(b, 0, s > 7, 0, base > 7);
+    nx_b(b, 0x89);
+    modrm_mem(b, s, base, disp);
 }
 
 /* Stores the low 32 bits of a register. */

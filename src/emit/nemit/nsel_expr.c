@@ -73,6 +73,75 @@ static const HNode *nfind_struct(NSel *s, const char *name) {
     return match;
 }
 
+/* Physical storage size used by the native ABI. Array cells follow
+ * ncell_bytes(), not the language's tightly-packed logical size. */
+static long narray_storage_size(const HType *type) {
+    if (!type || type->kind != HTY_ARRAY) return 8;
+    long stride = ncell_bytes(type->u.array.elem);
+    if (type->u.array.count < 0 ||
+        (stride > 0 && type->u.array.count > LONG_MAX / stride)) return -1;
+    return type->u.array.count * stride;
+}
+
+/* Computes the same natural-aligned layout used by nfield_off. Named
+ * aggregates have no scalar HType size, so using hty_size_bytes(type)
+ * for a struct literal incorrectly fell back to `field_count * 8`. */
+static long nstruct_size(NSel *s, const char *name) {
+    const HNode *st = nfind_struct(s, name);
+    long off = 0;
+    if (!st) return 8;
+    if (st->kind == HK_UNION) {
+        /* Every union member starts at offset zero and the storage
+         * spans the largest member. */
+        long max = 0;
+        for (int i = 0; i < st->nitems; i++) {
+            const HType *ft = st->items[i]->type;
+            long sz = ft && ft->kind == HTY_ARRAY
+                          ? narray_storage_size(ft)
+                          : (ft ? hty_size_bytes(ft) : 8);
+            if (sz <= 0) sz = 8;
+            if (sz > max) max = sz;
+        }
+        return (max + 7) & ~7L;
+    }
+    for (int i = 0; i < st->nitems; i++) {
+        const HType *ft = st->items[i]->type;
+        long sz = ft && ft->kind == HTY_ARRAY
+                      ? narray_storage_size(ft)
+                      : (ft ? hty_size_bytes(ft) : 8);
+        if (sz <= 0) sz = 8;
+        long al = sz < 8 ? (sz > 1 ? sz : 1) : 8;
+        off = (off + al - 1) / al * al;
+        if (sz > LONG_MAX - off) return -1;
+        off += sz;
+    }
+    return (off + 7) & ~7L;
+}
+
+/* Copies at most `count` bytes from RDX to the field buffer in R11.
+ * A terminating NUL can stop the copy early; the destination aggregate
+ * is zeroed first, so the untouched tail remains a valid C string. */
+static void ncopy_field_bytes(NSel *s, long count, int stop_at_nul) {
+    NXBuf *b = s->text;
+    int loop = nx_label(b), done = nx_label(b);
+    nx_mov_ri(b, NRCX, count);
+    nx_def(b, loop);
+    nx_test_rr(b, NRCX, NRCX);
+    nx_jcc(b, NCC_E, done);
+    nx_mov8_r0(b, NRAX, NRDX);
+    nx_b(b, 0x0F); nx_b(b, 0xB6); nx_b(b, 0xC0); /* movzx eax, al */
+    if (stop_at_nul) {
+        nx_test_rr(b, NRAX, NRAX);
+        nx_jcc(b, NCC_E, done);
+    }
+    nx_mov8_m0(b, NR11, NRAX);
+    nx_inc_r(b, NRDX);
+    nx_inc_r(b, NR11);
+    nx_dec_r(b, NRCX);
+    nx_jmp(b, loop);
+    nx_def(b, done);
+}
+
 /* Allocates scratch for an uninitialized named object and leaves its
  * base address in rax. The size is the sum of the natural-aligned
  * field sizes, so the object layout matches field addressing. */
@@ -80,13 +149,7 @@ void nalloc_named(NSel *s, const HType *t) {
     NXBuf *b = s->text;
     const char *sn = (t && t->kind == HTY_NAMED) ? t->u.named.name : NULL;
     const HNode *st = nfind_struct(s, sn ? sn : "");
-    long total = 0;
-    for (int fi = 0; st && fi < st->nitems; fi++) {
-        const HType *ft = st->items[fi]->type;
-        long fs = ft ? hty_size_bytes(ft) : 8;
-        if (fs <= 0) fs = 8;
-        total += (fs + 7) & ~7L;
-    }
+    long total = nstruct_size(s, sn ? sn : "");
     if (total <= 0) total = 8;
     long base = s->scratch_base + s->scratch_used;
     s->scratch_used += (total + 7) & ~7L;
@@ -135,6 +198,28 @@ void nstore_convert(NSel *s, const HType *tgt, const HType *val) {
 /* Converts an expression value to the physical representation used
  * by an addressed memory cell. Real32 is the one scalar whose memory
  * width differs from the native expression-register width. */
+/* Stores a scalar using its declared memory width. Locals are backed by
+ * eight-byte slots, but aggregate fields are tightly laid out; a qword
+ * store into an adjacent UInt8/Bool field silently corrupts its neighbour. */
+void nstore_mem_width(NSel *s, NXReg base, int32_t disp,
+                      const HType *type, NXReg value) {
+    if (type && (type->kind == HTY_CHAR || type->kind == HTY_BOOL ||
+                 ((type->kind == HTY_INT || type->kind == HTY_UINT) &&
+                  type->width == 8))) {
+        nx_mov8_mr(s->text, base, disp, value);
+    } else if (type && (type->kind == HTY_INT || type->kind == HTY_UINT) &&
+               type->width == 16) {
+        nx_mov16_mr(s->text, base, disp, value);
+    } else if (type && ((type->kind == HTY_INT || type->kind == HTY_UINT) &&
+                        type->width == 32)) {
+        nx_mov32_mr(s->text, base, disp, value);
+    } else if (type && type->kind == HTY_REAL && type->width == 32) {
+        nx_mov32_mr(s->text, base, disp, value);
+    } else {
+        nx_mov_mr(s->text, base, disp, value);
+    }
+}
+
 void nstore_convert_mem(NSel *s, const HType *tgt, const HType *val) {
     NXBuf *b = s->text;
     if (tgt && tgt->kind == HTY_REAL && tgt->width == 32) {
@@ -158,11 +243,16 @@ static long nfield_off(NSel *s, const char *st_name, long idx) {
     const HNode *st = nfind_struct(s, st_name);
     long off = 0;
     if (!st) return idx * 8;
+    if (st->kind == HK_UNION) return 0;
     for (long i = 0; i < idx && i < st->nitems; i++) {
-        long sz = st->items[i]->type ? hty_size_bytes(st->items[i]->type) : 8;
+        const HType *ft = st->items[i]->type;
+        long sz = ft && ft->kind == HTY_ARRAY
+                      ? narray_storage_size(ft)
+                      : (ft ? hty_size_bytes(ft) : 8);
+        if (sz <= 0) sz = 8; /* named aggregate fields are pointer-sized */
         long al = sz < 8 ? (sz > 1 ? sz : 1) : 8;
         off = (off + al - 1) / al * al;
-        off += sz > 0 ? sz : 8;
+        off += sz;
     }
     return off;
 }
@@ -274,6 +364,12 @@ static void nitoa_buf(NSel *s, NXReg base) {
  * at most 20 digits plus the terminator at A+21 always fit. */
 static void nscalar_str(NSel *s, const HNode *n) {
     NXBuf *b = s->text;
+    if (n && n->type && n->type->kind == HTY_REAL) {
+        nerr(s, n, "Real64 cannot be implicitly converted to Char[]; "
+                   "use std::inout::println_real for numeric output");
+        nx_mov_ri(b, NRAX, 0);
+        return;
+    }
     long base = s->scratch_base + s->scratch_used;
     s->scratch_used += 32;
     if (s->scratch_used > 4096) {
@@ -296,6 +392,41 @@ static void nscalar_str(NSel *s, const HNode *n) {
 
 /* Inline strlen: input RAX = pointer, output RCX = byte length
  * before the NUL. Clobbers RCX and flags only. */
+/* Emits `mov r64, imm64` holding the address of a rodata string,
+ * registering the string with the emitter tables. */
+static void nro_addr(NSel *s, NXReg r, const char *str, int len) {
+    NXBuf *b = s->text;
+    int id = s->nstr++;
+    s->str_off = realloc(s->str_off, sizeof(long) * (size_t)s->nstr);
+    s->str_len = realloc(s->str_len, sizeof(int) * (size_t)s->nstr);
+    s->str_off[id] = nro_intern(s, str, len);
+    s->str_len[id] = len;
+    nx_mov_ri(b, r, 0);
+    nabs(s, NSECT_RO, s->str_off[id]);
+}
+
+/* Resolves the label of the standard real formatter used by Real64
+ * string interpolation. */
+static int nreal_to_str_lbl(NSel *s, const HNode *n) {
+    for (int i = 0; i < s->nfn; i++)
+        if (strcmp(s->fn[i].name, "std::fmt::real_to_str") == 0)
+            return s->fn[i].lbl;
+    nerr(s, n, "Real64 interpolation requires the standard fmt module");
+    return -1;
+}
+
+/* Emits a call to std::fmt::real_to_str: RAX holds the IEEE-754 bits on
+ * entry; the digits land at rbp+buf_off and RAX returns the length. */
+static void nreal_to_str(NSel *s, int buf_off, int lbl) {
+    NXBuf *b = s->text;
+    nx_push(b, NRAX);                /* value bits                    */
+    nx_lea(b, NRAX, NRBP, buf_off);
+    nx_push(b, NRAX);                /* buffer address                */
+    nx_pop(b, NRSI);
+    nx_pop(b, NRDI);
+    nx_call(b, lbl);
+}
+
 static void nstrlen_inline(NSel *s) {
     /* Layout: mov rcx,0; L: cmp byte [rax+rcx],0; je E; inc rcx;
      * jmp L; E: ...  The two rel8 slots are patched once the sizes
@@ -383,6 +514,148 @@ static int nbinop_immediate(NSel *s, const HNode *n) {
     return 0;
 }
 
+/* Locate a runtime function collected from any module (usually
+ * std::chanrt) by its qualified global name. */
+/* Emit one channel lock primitive for a prototype declared by
+ * std::chanrt. The inline assembler cannot model the `lock` prefix, so
+ * the backend provides these two routines. */
+void nemit_pxlock(NSel *s, NXBuf *b, const char *name, int is_lock) {
+    int f = -1, namelen = (int)strlen(name);
+    for (int i = 0; i < s->nfn; i++) {
+        const char *fn = s->fn[i].name;
+        int fl = (int)strlen(fn);
+        if (fl >= namelen && strcmp(fn + fl - namelen, name) == 0) { f = i; break; }
+    }
+    if (f < 0) return;          /* chanrt not part of this program */
+    if (s->pxlock_done & (is_lock ? 1 : 2)) return;
+    s->pxlock_done |= is_lock ? 1 : 2;
+    nx_def(b, s->fn[f].lbl);
+    if (is_lock) {
+        int again = nx_label(b), done = nx_label(b);
+        nx_def(b, again);
+        nx_mov_ri(b, NRAX, 1);
+        /* lock xchg eax, [rdi+64] */
+        nx_b(b, 0xF0); nx_b(b, 0x87); nx_b(b, 0x47); nx_b(b, 0x40);
+        nx_test_rr(b, NRAX, NRAX);
+        nx_jcc(b, NCC_E, done);
+        nx_lea(b, NRDI, NRDI, 64);
+        nx_mov_ri(b, NRSI, 0);          /* FUTEX_WAIT */
+        nx_mov_ri(b, NRDX, 1);          /* expected: locked */
+        nx_mov_ri(b, NR10, 0);
+        nx_mov_ri(b, NRAX, 202);
+        nx_b(b, 0x0F); nx_b(b, 0x05);   /* syscall */
+        nx_jmp(b, again);
+        nx_def(b, done);
+        nx_ret(b);
+    } else {
+        nx_xor_rr(b, NRAX, NRAX);
+        nx_mov_mr(b, NRDI, 64, NRAX);
+        nx_lea(b, NRDI, NRDI, 64);
+        nx_mov_ri(b, NRSI, 1);          /* FUTEX_WAKE */
+        nx_mov_ri(b, NRDX, 0x7fffffff);
+        nx_mov_ri(b, NR10, 0);
+        nx_mov_ri(b, NRAX, 202);
+        nx_b(b, 0x0F); nx_b(b, 0x05);
+        nx_ret(b);
+    }
+}
+
+void nensure_chanrt(NSel *s) {
+    (void)s;
+}
+
+/* __px_spawn_raw(entry, stack_top): clone a thread that starts at
+ * `entry` on `stack_top`. Emitted by the backend because the inline
+ * assembler cannot model the clone trampoline. Entry: rdi = entry,
+ * rsi = stack top (16-aligned). */
+void nemit_spawnraw(NSel *s, NXBuf *b) {
+    const char *name = "__px_spawn_raw";
+    int namelen = (int)strlen(name), f = -1;
+    for (int i = 0; i < s->nfn; i++) {
+        const char *fn = s->fn[i].name;
+        int fl = (int)strlen(fn);
+        if (fl >= namelen && strcmp(fn + fl - namelen, name) == 0) { f = i; break; }
+    }
+    if (f < 0) return;
+    if (s->pxlock_done & 8) return;
+    s->pxlock_done |= 8;
+    nx_def(b, s->fn[f].lbl);
+    {
+        int parent = nx_label(b);
+        /* save entry/arg/stack in callee-saved registers */
+        nx_push(b, NR12);
+        nx_push(b, NR13);
+        nx_push(b, NR14);
+        nx_push(b, NR15);
+        nx_mov_rr(b, NR12, NRDI);
+        nx_mov_rr(b, NR14, NRSI);
+        nx_mov_rr(b, NR15, NRDX);
+        nx_mov_rr(b, NR13, NRCX);   /* 4th arg: stack top */
+        /* clone(56, FLAGS, stack, 0, 0, 0) */
+        nx_mov_ri(b, NRAX, 56);
+        nx_mov_ri(b, NRDI, 0x50F00);
+        nx_mov_rr(b, NRSI, NR13);
+        nx_mov_ri(b, NRDX, 0);
+        nx_mov_ri(b, NR10, 0);
+        nx_mov_ri(b, NR8, 0);
+        nx_b(b, 0x0F); nx_b(b, 0x05);
+        nx_test_rr(b, NRAX, NRAX);
+        nx_jcc(b, NCC_NE, parent);
+        /* child: switch stack, align, pass the arg, run entry, exit */
+        nx_mov_rr(b, NRSP, NR13);
+        nx_and_ri(b, NRSP, -16);
+        nx_mov_rr(b, NRDI, NR14);
+        nx_mov_rr(b, NRSI, NR15);
+        nx_call_r(b, NR12);
+        nx_mov_ri(b, NRAX, 60);
+        nx_xor_rr(b, NRDI, NRDI);
+        nx_b(b, 0x0F); nx_b(b, 0x05);
+        nx_def(b, parent);
+        nx_pop(b, NR15);
+        nx_pop(b, NR14);
+        nx_pop(b, NR13);
+        nx_pop(b, NR12);
+        nx_ret(b);
+    }
+}
+
+/* __px_fu_wait(w, expected): park on the futex word while it still
+ * holds `expected`. Emitted by the backend because the inline
+ * assembler cannot reach r10. Entry: rdi = word, rsi = expected. */
+void nemit_fuwait(NSel *s, NXBuf *b) {
+    const char *name = "px_fu_wait";
+    int namelen = (int)strlen(name), f = -1;
+    for (int i = 0; i < s->nfn; i++) {
+        const char *fn = s->fn[i].name;
+        int fl = (int)strlen(fn);
+        if (fl >= namelen && strcmp(fn + fl - namelen, name) == 0) { f = i; break; }
+    }
+    if (f < 0) return;
+    if (s->pxlock_done & 4) return;
+    s->pxlock_done |= 4;
+    nx_def(b, s->fn[f].lbl);
+    /* rdx = rsi (val), rsi = 0 (FUTEX_WAIT), r10 = 0, rax = 202 */
+    nx_mov_rr(b, NRDX, NRSI);
+    nx_mov_ri(b, NRSI, 0);
+    nx_mov_ri(b, NR10, 0);
+    nx_mov_ri(b, NRAX, 202);
+    nx_b(b, 0x0F); nx_b(b, 0x05);
+    nx_ret(b);
+}
+
+int nrt_find(NSel *s, const char *name) {
+    for (int i = 0; i < s->nfn; i++)
+        if (strcmp(s->fn[i].name, name) == 0) return i;
+    return -1;
+}
+
+/* Reserve an 8-byte scratch slot and return its rbp offset. */
+int32_t nslot8(NSel *s) {
+    long base = s->scratch_base + s->scratch_used;
+    s->scratch_used += 8;
+    return -(int32_t)(s->scratch_base + 4096 - base);
+}
+
 void nexpr(NSel *s, const HNode *n) {
     NXBuf *b = s->text;
     uint32_t goff;
@@ -405,19 +678,28 @@ void nexpr(NSel *s, const HNode *n) {
          * Keep it numeric in the native backend, matching the C emitter.
          * Character escapes are decoded here because the lexer preserves
          * the source slice verbatim for diagnostics and formatting. */
+        /* A Char stores the UTF-8 byte sequence of one code point,
+         * packed big-endian (first byte most significant). Escapes are
+         * decoded here because the lexer preserves the source slice
+         * verbatim for diagnostics and formatting. */
         const unsigned char *p = (const unsigned char *)n->u.slice.start;
-        unsigned long value = p[0];
-        if (p[0] == '\\' && n->u.slice.len >= 2) {
-            switch (p[1]) {
-            case 'n': value = '\n'; break;
-            case 'r': value = '\r'; break;
-            case 't': value = '\t'; break;
-            case '0': value = 0; break;
-            case '\\': value = '\\'; break;
-            case '\'': value = '\''; break;
-            case '"': value = '"'; break;
-            default: value = p[1]; break;
+        unsigned long value = 0;
+        for (int k = 0; k < n->u.slice.len && k < 4; k++) {
+            unsigned int byte = p[k];
+            if (byte == '\\' && k + 1 < n->u.slice.len) {
+                k++;
+                switch (p[k]) {
+                case 'n': byte = '\n'; break;
+                case 'r': byte = '\r'; break;
+                case 't': byte = '\t'; break;
+                case '0': byte = 0; break;
+                case '\\': byte = '\\'; break;
+                case '\'': byte = '\''; break;
+                case '"': byte = '"'; break;
+                default: byte = p[k]; break;
+                }
             }
+            value = (value << 8) | byte;
         }
         nx_mov_ri(b, NRAX, value);
         break;
@@ -460,8 +742,16 @@ void nexpr(NSel *s, const HNode *n) {
             break;
         }
         int nexprs = np / 2;
+        int nreal = 0;
+        for (int i = 1; i < np; i += 2) {
+            const HNode *e = n->items[i];
+            const HType *et = e && e->type ? e->type : NULL;
+            if (et && et->kind == HTY_ERROR) et = et->u.error.value;
+            if (et && et->kind == HTY_REAL) nreal++;
+        }
+        int rlbl = nreal > 0 ? nreal_to_str_lbl(s, n) : -1;
         long base = s->scratch_base + s->scratch_used;
-        s->scratch_used += (long)(nexprs + 1) * 8;
+        s->scratch_used += (long)(nexprs + 1) * 8 + (long)nreal * 32;
         if (s->scratch_used > 4096) {
             nerr(s, n, "string interpolation scratch exhausted");
             nx_mov_ri(b, NRAX, 0);
@@ -471,6 +761,7 @@ void nexpr(NSel *s, const HNode *n) {
         /* slot k lives at rbp + a_off + 8*k: values at 0..nexprs-1,
          * the length accumulator at slot nexprs */
         int acc = nexprs;
+        int rj = 0;
         nx_lea(b, NRDI, NRBP, a_off + 8 * acc);
         nx_mov_ri(b, NRAX, 0);
         nx_mov_mr(b, NRDI, 0, NRAX);
@@ -495,9 +786,47 @@ void nexpr(NSel *s, const HNode *n) {
                  * scalar. */
                 if (et && et->kind == HTY_ERROR) et = et->u.error.value;
                 int scalar = et &&
-                    (et->kind == HTY_INT || et->kind == HTY_UINT ||
-                     et->kind == HTY_BOOL || et->kind == HTY_CHAR);
-                if (scalar) {
+                    (et->kind == HTY_INT || et->kind == HTY_UINT);
+                if (et && et->kind == HTY_CHAR) {
+                    /* Stored-byte length: 1 + (v > 0xFF) + (v > 0xFFFF)
+                     * + (v > 0xFFFFFF). setcc writes one byte, so r10
+                     * is cleared first to keep the count clean. */
+                    nx_lea(b, NRDI, NRBP, a_off + 8 * (i / 2));
+                    nx_mov_rm(b, NRAX, NRDI, 0);
+                    nx_mov_ri(b, NRCX, 1);
+                    nx_xor_rr(b, NR10, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NRCX, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFFFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NRCX, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFFFFFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NRCX, NR10);
+                    nx_lea(b, NRDI, NRBP, a_off + 8 * acc);
+                    nx_mov_rm(b, NRDX, NRDI, 0);
+                    nx_add_rr(b, NRDX, NRCX);
+                    nx_mov_mr(b, NRDI, 0, NRDX);
+                } else if (et && et->kind == HTY_BOOL) {
+                    nx_lea(b, NRDI, NRBP, a_off + 8 * acc);
+                    nx_mov_rm(b, NRDX, NRDI, 0);
+                    nx_mov_ri(b, NRCX, 5);
+                    nx_add_rr(b, NRDX, NRCX);
+                    nx_mov_mr(b, NRDI, 0, NRDX);
+                } else if (et && et->kind == HTY_REAL) {
+                    /* Sized by std::fmt::real_to_str; the digits buffer
+                     * sits in the scratch area after the value slots. */
+                    if (rlbl >= 0) {
+                        int buf_off = a_off + 8 * (nexprs + 1) + 32 * rj;
+                        nreal_to_str(s, buf_off, rlbl);
+                        nx_lea(b, NRDI, NRBP, a_off + 8 * acc);
+                        nx_mov_rm(b, NRCX, NRDI, 0);
+                        nx_add_rr(b, NRCX, NRAX);
+                        nx_mov_mr(b, NRDI, 0, NRCX);
+                        rj++;
+                    }
+                } else if (scalar) {
                     /* decimal digits fit in 21 bytes incl. sign */
                     nx_lea(b, NRDI, NRBP, a_off + 8 * acc);
                     nx_mov_rm(b, NRCX, NRDI, 0);
@@ -525,6 +854,7 @@ void nexpr(NSel *s, const HNode *n) {
         nx_and_rr(b, NRAX, NRCX);
         nx_sub_rr(b, NRSP, NRAX);
         nx_mov_rr(b, NR15, NRSP);          /* cursor */
+        rj = 0;
         for (int i = 0; i < np; i++) {
             if (i % 2 == 0) {
                 /* literal chunk copy */
@@ -548,9 +878,70 @@ void nexpr(NSel *s, const HNode *n) {
                  * scalar. */
                 if (et && et->kind == HTY_ERROR) et = et->u.error.value;
                 int scalar = et &&
-                    (et->kind == HTY_INT || et->kind == HTY_UINT ||
-                     et->kind == HTY_BOOL || et->kind == HTY_CHAR);
-                if (scalar) {
+                    (et->kind == HTY_INT || et->kind == HTY_UINT);
+                if (et && et->kind == HTY_CHAR) {
+                    /* value in rax: copy the stored bytes big-endian.
+                     * len = 1 + (v>0xFF) + (v>0xFFFF) + (v>0xFFFFFF) */
+                    int lc = nx_label(b);
+                    nx_mov_ri(b, NR8, 1);
+                    nx_xor_rr(b, NR10, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NR8, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFFFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NR8, NR10);
+                    nx_cmp_ri(b, NRAX, 0xFFFFFF);
+                    nx_setcc(b, NR10, NCC_A);
+                    nx_add_rr(b, NR8, NR10);
+                    /* r10 = shift of the top byte = len*8 - 8 */
+                    nx_mov_rr(b, NR10, NR8);
+                    nx_shl_ri(b, NR10, 3);
+                    nx_sub_ri(b, NR10, 8);
+                    nx_def(b, lc);
+                    nx_mov_rr(b, NRCX, NR10);   /* shr by cl */
+                    nx_mov_rr(b, NR11, NRAX);
+                    nx_shr_cl(b, NR11);         /* shr r11, cl */
+                    nx_and_ri(b, NR11, 0xFF);
+                    nx_mov8_m0(b, NR15, NR11);
+                    nx_add_ri(b, NR15, 1);
+                    nx_sub_ri(b, NR10, 8);
+                    nx_sub_ri(b, NR8, 1);
+                    nx_jcc(b, NCC_NE, lc);
+                } else if (et && et->kind == HTY_BOOL) {
+                    int lf = nx_label(b), ld2 = nx_label(b);
+                    nx_test_rr(b, NRAX, NRAX);
+                    nx_jcc(b, NCC_E, lf);
+                    nro_addr(s, NRSI, "true", 4);
+                    nx_mov_ri(b, NRCX, 4);
+                    nx_jmp(b, ld2);
+                    nx_def(b, lf);
+                    nro_addr(s, NRSI, "false", 5);
+                    nx_mov_ri(b, NRCX, 5);
+                    nx_def(b, ld2);
+                    nx_mov_rr(b, NR8, NRCX);
+                    nx_mov_rr(b, NRDI, NR15);
+                    nx_b(b, 0xF3);
+                    nx_b(b, 0xA4);
+                    nx_add_rr(b, NR15, NR8);
+                } else if (et && et->kind == HTY_REAL) {
+                    /* Reformat the stashed bits into the scratch buffer
+                     * and copy the returned length to the cursor. */
+                    if (rlbl >= 0) {
+                        int buf_off = a_off + 8 * (nexprs + 1) + 32 * rj;
+                        nreal_to_str(s, buf_off, rlbl);
+                        /* RCX is the rep movsb counter and R8 keeps the
+                         * length for the cursor: rep movsb drains RCX. */
+                        nx_mov_rr(b, NRCX, NRAX);
+                        nx_mov_rr(b, NR8, NRAX);
+                        nx_lea(b, NRSI, NRBP, buf_off);
+                        nx_mov_rr(b, NRDI, NR15);
+                        nx_b(b, 0xF3);           /* rep movsb */
+                        nx_b(b, 0xA4);
+                        nx_add_rr(b, NR15, NR8);
+                        rj++;
+                    }
+                } else if (scalar) {
                     nx_mov_ri(b, NR8, 0);    /* sign flag clear */
                     nx_mov_rr(b, NRDI, NR15);
                     nx_mov_ri(b, NRCX, 21);
@@ -832,7 +1223,11 @@ void nexpr(NSel *s, const HNode *n) {
             bt && bt->kind == HTY_NAMED)
             nx_mov_rm(b, NRAX, NRAX, 0);   /* slot holds the pointer */
         if (off) { nx_mov_ri(b, NRDX, off); nx_add_rr(b, NRAX, NRDX); }
-        /* load exactly the field width */
+        /* Fixed arrays are inline aggregate storage. A field read
+         * yields its address so indexing and string formatting see
+         * the actual array contents. */
+        if (n->type && n->type->kind == HTY_ARRAY &&
+            n->type->u.array.count > 0) break;
         if (n->type && (n->type->kind == HTY_INT ||
                         n->type->kind == HTY_UINT) &&
             hty_size_bytes(n->type) == 4)
@@ -962,7 +1357,19 @@ void nexpr(NSel *s, const HNode *n) {
             int ok = nx_label(b);
             nx_test_rr(b, NRDX, NRDX);
             nx_jcc(b, NCC_E, ok);
-            nx_jmp(b, s->err_lbl);
+            /* Propagating out of the function runs the errdefer chain
+             * and keeps the px_res pair intact. A catch handler keeps
+             * the legacy jump: the function continues. */
+            if (s->has_def && s->err_lbl == s->ep) {
+                nx_push(b, NRAX);
+                nx_push(b, NRDX);
+                ndrain_to(s, INT_MIN, 1);
+                nx_pop(b, NRDX);
+                nx_pop(b, NRAX);
+                nx_jmp(b, s->ep);
+            } else {
+                nx_jmp(b, s->err_lbl);
+            }
             nx_def(b, ok);
         }
         break;
@@ -1023,9 +1430,9 @@ void nexpr(NSel *s, const HNode *n) {
          * pass (each item carries u.index). */
         const HType *bt = n->type;
         const char *sn = (bt && bt->kind == HTY_NAMED) ? bt->u.named.name : NULL;
-        long total = (bt && hty_size_bytes(bt) > 0)
-                     ? hty_size_bytes(bt)
-                     : 8 * (n->nitems ? n->nitems : 1);
+        long total = nstruct_size(s, sn ? sn : "");
+        if (total <= 0)
+            total = 8 * (n->nitems ? n->nitems : 1);
         long base = s->scratch_base + s->scratch_used;
         s->scratch_used += (total + 7) & ~7L;
         if (s->scratch_used > 4096) {
@@ -1046,12 +1453,61 @@ void nexpr(NSel *s, const HNode *n) {
             const HNode *decl = nfind_struct(s, sn ? sn : "");
             if (decl && k < decl->nitems && decl->items[k])
                 ft = decl->items[k]->type;
-            nexpr(s, it);
-            if (ft && ft->kind == HTY_REAL && ft->width == 32) {
-                nstore_convert_mem(s, ft, it->type);
-                nx_mov32_mr(b, NR10, (int32_t)off, NRAX);
+            if (ft && ft->kind == HTY_ARRAY && ft->u.array.count > 0) {
+                const HType *elem = ft->u.array.elem;
+                long target_count = ft->u.array.count;
+                long stride = ncell_bytes(elem);
+                if (it->kind == HK_ARRAY_LIT) {
+                    /* Materialise array-literal elements directly in the
+                     * destination type. This performs numeric widening
+                     * instead of copying the literal's inferred narrow
+                     * element representation into a wider declared array. */
+                    long count = it->nitems < target_count
+                                     ? it->nitems : target_count;
+                    for (long j = 0; j < count; j++) {
+                        const HNode *item = it->items[j];
+                        nx_push(b, NR10);
+                        nexpr(s, item);
+                        nx_pop(b, NR10);
+                        if (elem && elem->kind == HTY_REAL && elem->width == 32)
+                            nstore_convert_mem(s, elem, item ? item->type : NULL);
+                        else
+                            nstore_convert(s, elem, item ? item->type : NULL);
+                        nstore_mem_width(s, NR10,
+                                         (int32_t)(off + j * stride),
+                                         elem, NRAX);
+                    }
+                } else {
+                    nx_push(b, NR10);
+                    nexpr(s, it);
+                    nx_pop(b, NR10);
+                    nx_mov_rr(b, NRDX, NRAX); /* source array/string */
+                    nx_lea(b, NR11, NR10, (int32_t)off); /* inline field */
+                    if (it->type && it->type->kind == HTY_PTR &&
+                        it->type->u.ptr.elem &&
+                        it->type->u.ptr.elem->kind == HTY_CHAR &&
+                        elem && elem->kind == HTY_CHAR) {
+                        ncopy_field_bytes(s, target_count, 1);
+                    } else if (it->type && it->type->kind == HTY_ARRAY &&
+                               it->type->u.array.elem && elem &&
+                               it->type->u.array.elem->kind == elem->kind &&
+                               it->type->u.array.elem->width == elem->width) {
+                        long source_count = it->type->u.array.count;
+                        long count = source_count < target_count
+                                         ? source_count : target_count;
+                        if (count > 0 && stride > 0)
+                            ncopy_field_bytes(s, count * stride, 0);
+                    } else {
+                        nerr(s, it, "array field requires a compatible fixed array or Char string");
+                    }
+                }
             } else {
-                nx_mov_mr(b, NR10, (int32_t)off, NRAX);
+                nx_push(b, NR10);
+                nexpr(s, it);
+                nx_pop(b, NR10);
+                if (ft && ft->kind == HTY_REAL && ft->width == 32)
+                    nstore_convert_mem(s, ft, it->type);
+                nstore_mem_width(s, NR10, (int32_t)off, ft, NRAX);
             }
         }
         nx_mov_rr(b, NRAX, NR10);
@@ -1117,9 +1573,34 @@ void nexpr(NSel *s, const HNode *n) {
         break;
     }
     case HK_ARRAY_LIT:
-        /* A tuple type builds one 8-byte slot per element in frame
-         * scratch and yields the pointer; homogeneous arrays are
-         * materialised by the let-init special case. */
+        /* Fixed arrays and tuples materialise in frame scratch. Array
+         * cells use the same native stride as local arrays and fields. */
+        if (n->type && n->type->kind == HTY_ARRAY) {
+            const HType *elem = n->type->u.array.elem;
+            long stride = ncell_bytes(elem);
+            long count = n->type->u.array.count;
+            long total = count * stride;
+            long base = s->scratch_base + s->scratch_used;
+            s->scratch_used += (total + 7) & ~7L;
+            if (s->scratch_used > 4096) {
+                nerr(s, n, "array literal scratch exhausted");
+                nx_mov_ri(b, NRAX, 0);
+                break;
+            }
+            int32_t a_off = -(int32_t)(s->scratch_base + 4096 - base);
+            nx_lea(b, NR10, NRBP, a_off);
+            nx_mov_ri(b, NRDX, 0);
+            for (long z = 0; z < total; z += 8)
+                nx_mov_mr(b, NR10, (int32_t)z, NRDX);
+            for (int k = 0; k < n->nitems && k < count; k++) {
+                nexpr(s, n->items[k]);
+                nx_mov_rr(b, NRCX, NRAX);
+                nx_lea(b, NR10, NRBP, a_off);
+                nstore_mem_width(s, NR10, (int32_t)(k * stride), elem, NRCX);
+            }
+            nx_lea(b, NRAX, NRBP, a_off);
+            break;
+        }
         if (n->type && n->type->kind == HTY_TUPLE) {
             int nt = n->nitems;
             long base = s->scratch_base + s->scratch_used;
@@ -1130,9 +1611,12 @@ void nexpr(NSel *s, const HNode *n) {
                 break;
             }
             int32_t a_off = -(int32_t)(s->scratch_base + 4096 - base);
-            nx_lea(b, NR10, NRBP, a_off);
             for (int k = 0; k < nt; k++) {
+                /* Child expressions may themselves materialise tuples and
+                 * use NR10 as scratch. Recompute the parent base after each
+                 * child so nested tuple construction cannot clobber it. */
                 nexpr(s, n->items[k]);
+                nx_lea(b, NR10, NRBP, a_off);
                 nx_mov_mr(b, NR10, k * 8, NRAX);
             }
             nx_lea(b, NRAX, NRBP, a_off);
@@ -1153,7 +1637,90 @@ void nexpr(NSel *s, const HNode *n) {
         nload_typed(s, b, t);
         break;
     }
-    default:
+    case HK_NEW_CHAN: {
+        int f = nrt_find(s, "std::chanrt::px_chan_new");
+        long esz = 8;
+        if (f < 0) { nerr(s, n, "channel runtime unavailable (std::chanrt)"); nx_mov_ri(b, NRAX, 0); break; }
+        nensure_chanrt(s);
+        if (n->type && n->type->kind == HTY_CHAN &&
+            n->type->u.chan.elem && n->type->u.chan.elem->width)
+            esz = n->type->u.chan.elem->width / 8;
+        nx_mov_ri(b, NRDI, (int32_t)esz);
+        nx_mov_ri(b, NRSI, 4);
+        nx_call(b, s->fn[f].lbl);
+        break;
+    }
+    case HK_SEND: {
+        int f = nrt_find(s, "std::chanrt::px_chan_send");
+        int32_t off;
+        if (f < 0) { nerr(s, n, "channel runtime unavailable (std::chanrt)"); break; }
+        nensure_chanrt(s);
+        off = nslot8(s);
+        nexpr(s, n->child[0]);
+        nx_mov_rr(b, NRDI, NRAX);
+        nexpr(s, n->child[1]);
+        nx_mov_mr(b, NRBP, off, NRAX);
+        nx_lea(b, NRSI, NRBP, off);
+        nx_call(b, s->fn[f].lbl);
+        break;
+    }
+    case HK_ASYNC: {
+        int fnew = nrt_find(s, "std::chanrt::px_chan_new");
+        int fsp = nrt_find(s, "std::chanrt::px_chan_send");
+        int fx = nrt_find(s, "std::chanrt::px_spawn");
+        int32_t ch_off, val_off;
+        int lbl;
+        long esz = 8;
+        if (fnew < 0 || fx < 0 || fsp < 0) {
+            nerr(s, n, "channel runtime unavailable (std::chanrt)");
+            nx_mov_ri(b, NRAX, 0);
+            break;
+        }
+        if (s->rt_n >= 64) { nerr(s, n, "too many async bodies in one function"); nx_mov_ri(b, NRAX, 0); break; }
+        nensure_chanrt(s);
+        ch_off = nslot8(s);
+        val_off = nslot8(s);
+        lbl = nx_label(b);
+        s->rt_lbl[s->rt_n] = lbl;
+        s->rt_body[s->rt_n] = n->child[0];
+        s->rt_frame[s->rt_n] = s->frame_bytes;
+        s->rt_flags[s->rt_n] = 1;
+        s->rt_chan[s->rt_n] = ch_off;
+        s->rt_val[s->rt_n] = val_off;
+        s->rt_n++;
+        /* chan of the block's result type, capacity one */
+        if (n->type && n->type->kind == HTY_CHAN &&
+            n->type->u.chan.elem && n->type->u.chan.elem->width)
+            esz = n->type->u.chan.elem->width / 8;
+        nx_mov_ri(b, NRDI, (int32_t)esz);
+        nx_mov_ri(b, NRSI, 1);
+        nx_call(b, s->fn[fnew].lbl);
+        nx_mov_mr(b, NRBP, ch_off, NRAX);
+        /* spawn the stub: arg1 = result channel, arg2 = parent frame */
+        nx_lea_rip(b, NRAX, lbl);
+        nx_mov_rr(b, NRDI, NRAX);
+        nx_mov_rm(b, NRSI, NRBP, ch_off);
+        nx_mov_rr(b, NRDX, NRBP);
+        nx_call(b, s->fn[fx].lbl);
+        /* the async expression evaluates to the channel */
+        nx_mov_rm(b, NRAX, NRBP, ch_off);
+        break;
+    }
+    case HK_RECV:
+    case HK_AWAIT: {
+        int f = nrt_find(s, "std::chanrt::px_chan_recv");
+        int32_t off;
+        if (f < 0) { nerr(s, n, "channel runtime unavailable (std::chanrt)"); nx_mov_ri(b, NRAX, 0); break; }
+        nensure_chanrt(s);
+        off = nslot8(s);
+        nexpr(s, n->child[0]);
+        nx_mov_rr(b, NRDI, NRAX);
+        nx_lea(b, NRSI, NRBP, off);
+        nx_call(b, s->fn[f].lbl);
+        nx_mov_rm(b, NRAX, NRBP, off);
+        break;
+    }
+default:
         nerr(s, n, "this expression has no native form yet");
         nx_mov_ri(b, NRAX, 0);
         break;

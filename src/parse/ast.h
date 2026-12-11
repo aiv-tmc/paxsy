@@ -37,6 +37,7 @@ enum NodeKind {
     NK_NAME, NK_LITERAL, NK_ARRAY_LIT, NK_STRUCT_LIT, NK_NAMED_INIT,
     NK_SEND, NK_RECV, NK_CAST, NK_ALLOC, NK_CHAN_NEW, NK_VOLATILE,
     NK_CATCH,
+    NK_CAPTURE,
     NK_FMT,
     NK_TUPLE_LIT
 };
@@ -52,5 +53,6 @@ enum NodeKind {
 #define NF_OPEN_LO    0x40  /* NK_RANGE: lower bound omitted */
 #define NF_OPEN_HI    0x80  /* NK_RANGE: upper bound omitted */
 #define NF_TYPE_OPERAND 0x100 /* NK_ALLOC: operand names a type, not a size */
+#define NF_ERRDEFER   0x200 /* NK_DEFER: runs only on an error exit */
 
 #endif /* PAXSY_AST_H */

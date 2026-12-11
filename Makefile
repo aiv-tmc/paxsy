@@ -15,7 +15,7 @@ INCS    := -Isrc $(addprefix -I,$(shell find src -mindepth 1 -type d | sort))
 # header recompiles only translation units that actually include it.
 
 # The built-in assembler and the frame helpers live in nsel.c and are
-# declared in nasm.h; a stray nasm.c would collide with them at link
+# declared in nsel.h; a stray nasm.c would collide with them at link
 # time, so the build refuses it with a clear message.
 ifneq ($(wildcard src/emit/nemit/nasm.c),)
 $(error src/emit/nemit/nasm.c must be removed: nasm_stmt lives in nsel.c)
@@ -44,7 +44,8 @@ test: $(TARGET)
 	cp $(TARGET) /tmp/paxsy-test/paxsy
 	chmod +x /tmp/paxsy-test/paxsy
 	if [ -d lib/std ]; then cp -r lib/std /tmp/paxsy-test/std; fi
-	cd tests && PAXSY_CMD=/tmp/paxsy-test/paxsy sh run_all.sh
+	cd tests && env -u MAKEFLAGS -u MAKELEVEL PAXSY_CMD=/tmp/paxsy-test/paxsy sh run_all.sh
+	cd tests && env -u MAKEFLAGS -u MAKELEVEL FUZZ_N=$(FUZZ_N) PAXSY_CMD=/tmp/paxsy-test/paxsy python3 test_fuzz.py
 
 # AddressSanitizer build in an isolated directory; the normal object tree
 # and executable remain untouched by sanitizer flags.
@@ -64,10 +65,8 @@ test-ubsan:
 	if [ -d lib/std ]; then cp -r lib/std /tmp/paxsy-ubsan/std; fi
 	env -u MAKEFLAGS -u MAKELEVEL UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 PAXSY_CMD=/tmp/paxsy-ubsan/paxsy python3 -u tests/run_asan.py
 
-# Deterministic fuzz suite (grammar + mutation). FUZZ_N scales the
-# iteration count; the default is 300+300 programs, seeded, so any
-# failure reproduces exactly. Not part of `make test` by design: it
-# is the slow, exhaustive gate.
+# Fuzz iteration count for the grammar and mutation gates that are part
+# of `make test`; the suite is seeded, so any failure reproduces exactly.
 FUZZ_N ?= 300
 test-fuzz: $(TARGET)
 	rm -rf /tmp/paxsy-fuzz

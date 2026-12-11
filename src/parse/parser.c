@@ -239,27 +239,36 @@ Node *pp_parse_typed_struct_init(Parser *p, Node *type) {
     return lit;
 }
 
+/* Recursive tuple binding pattern. A pattern is either a name with an
+ * optional leaf type/initializer, or a nested parenthesized pattern.
+ * NK_LET_MULTI nodes are therefore valid recursively inside items. */
+static Node *pp_parse_let_pattern(Parser *p) {
+    if (!pp_ac(p, TK_LPAREN)) {
+        Token n = *pp_ex(p, TK_IDENT, "variable name");
+        Node *v = node_new(NK_LET, n);
+        v->name = pp_strndup(n.start, n.len);
+        if (pp_ac(p, TK_COLON)) v->child[0] = pp_parse_type(p);
+        if (pp_ac(p, TK_ASSIGN)) v->child[1] = pp_parse_expr(p);
+        return v;
+    }
+    Token t = p->toks[p->pos - 1];
+    Node *m = node_new(NK_LET_MULTI, t);
+    if (pp_at(p, TK_RPAREN)) pp_err(p, "tuple binding pattern cannot be empty");
+    for (;;) {
+        node_add(m, pp_parse_let_pattern(p));
+        if (!pp_ac(p, TK_COMMA)) break;
+        if (pp_at(p, TK_RPAREN)) break;
+    }
+    pp_ex(p, TK_RPAREN, "')' in tuple binding pattern");
+    if (pp_ac(p, TK_COLON)) m->child[1] = pp_parse_type(p);
+    return m;
+}
+
 Node *pp_parse_let(Parser *p) {
-    Token t = *pp_pk(p, 0);
     pp_ac(p, TK_KW_LET);
 
-    if (pp_at(p, TK_LPAREN)) {          /* let (a: T = v, b: T) / let (a, b) = t; */
-        Node *m = node_new(NK_LET_MULTI, t);
-        p->pos++;
-        for (;;) {
-            Token n = *pp_ex(p, TK_IDENT, "variable name");
-            Node *v = node_new(NK_LET, n);
-            v->name = pp_strndup(n.start, n.len);
-            if (pp_ac(p, TK_COLON)) v->child[0] = pp_parse_type(p);
-            if (pp_ac(p, TK_ASSIGN)) v->child[1] = pp_parse_expr(p);
-            node_add(m, v);
-            if (!pp_ac(p, TK_COMMA)) break;
-        }
-        pp_ex(p, TK_RPAREN, "')' in multiple declaration");
-        /* A trailing pattern annotation applies to every unannotated
-         * binding: `let (a, b): Int = pair;`. Per-name annotations
-         * remain available inside the pattern and take precedence. */
-        if (pp_ac(p, TK_COLON)) m->child[1] = pp_parse_type(p);
+    if (pp_at(p, TK_LPAREN)) {
+        Node *m = pp_parse_let_pattern(p);
         if (pp_ac(p, TK_ASSIGN)) m->child[0] = pp_parse_expr(p);
         pp_ex(p, TK_SEMI, "';' after declaration");
         return m;

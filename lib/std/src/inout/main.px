@@ -42,6 +42,172 @@ func __io_len(s: Char[]): UInt64 {
     return n;
 }
 
+// Parses a signed decimal line without requiring the formatting module.
+// This keeps basic console input available to every backend, including
+// emitters that do not yet lower the full numeric-formatting library.
+func __io_parse_i64(src: Char[]): Int64! {
+    let p = src as UInt64;
+    let i: UInt64 = 0;
+    let negative = false;
+    let first = @(p as &Char) as UInt64;
+    if first == 45 {
+        negative = true;
+        i = 1;
+    } else {
+        if first == 43 { i = 1; }
+    }
+    let limit: UInt64 = if negative { 9223372036854775808 } else { 9223372036854775807 };
+    let value: UInt64 = 0;
+    let any = false;
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c < 48 or c > 57 { break; }
+        let digit = c - 48;
+        if value > (limit - digit) / 10 { return error 34; }
+        value = value * 10 + digit;
+        any = true;
+        i += 1;
+    }
+    if not any { return error 22; }
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c != 32 and c != 9 and c != 13 { break; }
+        i += 1;
+    }
+    if @((p + i) as &Char) as UInt64 != 0 { return error 22; }
+    return if negative { (0 - value) as Int64 } else { value as Int64 };
+}
+
+// Parses an unsigned decimal line with checked UInt64 accumulation.
+func __io_parse_u64(src: Char[]): UInt64! {
+    let p = src as UInt64;
+    let i: UInt64 = 0;
+    let value: UInt64 = 0;
+    let any = false;
+    if @(p as &Char) as UInt64 == 43 { i = 1; }
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c < 48 or c > 57 { break; }
+        let digit = c - 48;
+        if value > (18446744073709551615 - digit) / 10 { return error 34; }
+        value = value * 10 + digit;
+        any = true;
+        i += 1;
+    }
+    if not any { return error 22; }
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c != 32 and c != 9 and c != 13 { break; }
+        i += 1;
+    }
+    if @((p + i) as &Char) as UInt64 != 0 { return error 22; }
+    return value;
+}
+
+// Parses a decimal Real64 with an optional fractional part and
+// scientific exponent. Scaling is bounded and checked for overflow.
+func __io_parse_real(src: Char[]): Real64! {
+    let p = src as UInt64;
+    let i: UInt64 = 0;
+    let negative = false;
+    let first = @(p as &Char) as UInt64;
+    if first == 45 {
+        negative = true;
+        i = 1;
+    } else {
+        if first == 43 { i = 1; }
+    }
+    let value: Real64 = 0.0;
+    let any = false;
+    let max_value: Real64 = 1.7976931348623157e308;
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c < 48 or c > 57 { break; }
+        if value > max_value / 10.0 { return error 34; }
+        value = value * 10.0 + (c - 48) as Real64;
+        any = true;
+        i += 1;
+    }
+    if @((p + i) as &Char) as UInt64 == 46 {
+        i += 1;
+        let fraction_digits: UInt64 = 0;
+        let fraction_scale: UInt64 = 1;
+        while true {
+            let c = @((p + i) as &Char) as UInt64;
+            if c < 48 or c > 57 { break; }
+            if fraction_scale > 100000000000000000 { return error 34; }
+            fraction_digits = fraction_digits * 10 + c - 48;
+            fraction_scale = fraction_scale * 10;
+            any = true;
+            i += 1;
+        }
+        if fraction_scale > 1 {
+            value = value + fraction_digits as Real64 / fraction_scale as Real64;
+        }
+    }
+    if not any { return error 22; }
+    let marker = @((p + i) as &Char) as UInt64;
+    if marker == 69 or marker == 101 {
+        i += 1;
+        let exp_negative = false;
+        let sign = @((p + i) as &Char) as UInt64;
+        if sign == 45 {
+            exp_negative = true;
+            i += 1;
+        } else {
+            if sign == 43 { i += 1; }
+        }
+        let exponent: UInt64 = 0;
+        let exp_any = false;
+        while true {
+            let c = @((p + i) as &Char) as UInt64;
+            if c < 48 or c > 57 { break; }
+            if exponent > 100 { return error 34; }
+            exponent = exponent * 10 + c - 48;
+            exp_any = true;
+            i += 1;
+        }
+        if not exp_any { return error 22; }
+        if exponent > 1000 { return error 34; }
+        let step: UInt64 = 0;
+        while step < exponent {
+            if exp_negative {
+                value = value / 10.0;
+            } else {
+                if value > max_value / 10.0 { return error 34; }
+                value = value * 10.0;
+            }
+            step += 1;
+        }
+    }
+    while true {
+        let c = @((p + i) as &Char) as UInt64;
+        if c != 32 and c != 9 and c != 13 { break; }
+        i += 1;
+    }
+    if @((p + i) as &Char) as UInt64 != 0 { return error 22; }
+    return if negative { 0.0 - value } else { value };
+}
+
+// Appends an unsigned decimal integer to a caller-owned byte buffer.
+func __io_append_u64(buf: Char[], pos: UInt64, value: UInt64): UInt64 {
+    let digits: Char[20];
+    let count: UInt64 = 0;
+    let n = value;
+    while true {
+        digits[count] = ((n % 10) + 48) as Char;
+        count += 1;
+        n = n / 10;
+        if n == 0 { break; }
+    }
+    while count > 0 {
+        count -= 1;
+        buf[pos] = digits[count];
+        pos += 1;
+    }
+    return pos;
+}
+
 // Writes `len` bytes starting at `base` to `fd`, retrying after
 // short writes until every byte is accepted. A zero return on a
 // nonempty request means the stream will accept nothing further
@@ -99,6 +265,52 @@ module inout {
         try __io_write_all(FD_OUT, &nl[0] as UInt64, 1);
     }
 
+    // Prints a Real64 using fixed six-decimal notation. This dedicated
+    // entry point avoids treating the raw IEEE-754 bits as a string in
+    // ordinary Char[] output routines. Values outside the signed 64-bit
+    // integral range are rejected rather than rendered incorrectly.
+    func println_real(value: Real64): Void! {
+        if not (value == value) { return error 34; }
+        let negative = value < 0.0;
+        let magnitude = if negative { 0.0 - value } else { value };
+        if negative {
+            if magnitude > 9223372036854775808.0 { return error 34; }
+        } else {
+            if magnitude >= 9223372036854775808.0 { return error 34; }
+        }
+        let whole = magnitude as UInt64;
+        let fraction_value = (magnitude - whole as Real64) * 1000000.0 + 0.5;
+        let fraction = fraction_value as UInt64;
+        if fraction >= 1000000 { whole += 1; }
+        let frac = if fraction >= 1000000 { 0 } else { fraction };
+        let buf: Char[64];
+        let pos: UInt64 = 0;
+        if negative {
+            buf[pos] = '-' as Char;
+            pos += 1;
+        }
+        pos = __io_append_u64(buf, pos, whole);
+        buf[pos] = '.' as Char;
+        pos += 1;
+        let frac_buf: Char[20];
+        let frac_len = __io_append_u64(frac_buf, 0, frac);
+        let padding = 6 - frac_len;
+        let pad_i: UInt64 = 0;
+        while pad_i < padding {
+            buf[pos] = '0' as Char;
+            pos += 1;
+            pad_i += 1;
+        }
+        let copy_i: UInt64 = 0;
+        while copy_i < frac_len {
+            buf[pos] = frac_buf[copy_i];
+            pos += 1;
+            copy_i += 1;
+        }
+        buf[pos] = 0 as Char;
+        try println(buf);
+    }
+
     // Reads one line from standard input and returns it as a newly
     // allocated, NUL-terminated string owned by the caller. The
     // newline delimiter is consumed but not included. When the
@@ -120,7 +332,11 @@ module inout {
                 buf = grown;
             }
             let base = buf as UInt64;
-            let n = sys::read(FD_IN, (base + len) as &Void, cap - len) catch {
+            // Read exactly one byte so a line read never consumes the
+            // beginning of the next line from the shared stdin stream.
+            // This is intentionally conservative until the runtime has
+            // a process-wide buffered reader shared by readln/read.
+            let n = sys::read(FD_IN, (base + len) as &Void, 1) catch {
                 heap::free(buf);
                 return error ERR_READ;
             };
@@ -129,25 +345,72 @@ module inout {
                     heap::free(buf);
                     return error ERR_EOF;
                 }
-                // Unterminated tail at end of stream: hand it out
-                // as the final line.
                 @((base + len) as &Char) = 0 as Char;
                 return buf as Char[];
             }
-            // Scan only the freshly read region for the delimiter.
-            let i = len;
-            len += n;
-            while i < len {
-                if @((base + i) as &Char) as UInt64 == 10 {
-                    // Terminate at the delimiter and drop the rest
-                    // of the chunk; a line ends at the first
-                    // newline.
-                    @((base + i) as &Char) = 0 as Char;
-                    return buf as Char[];
-                }
-                i += 1;
+            if @((base + len) as &Char) as UInt64 == 10 {
+                @((base + len) as &Char) = 0 as Char;
+                return buf as Char[];
             }
+            len += 1;
         }
+    }
+
+    // Reads one line and parses a signed 64-bit decimal integer.
+    // The temporary line buffer is always released, including when
+    // parsing fails. Leading ASCII spaces and tabs are ignored.
+    func read_int(): Int64! {
+        let line = try readln();
+        let p = line as UInt64;
+        let start: UInt64 = 0;
+        while true {
+            let c = @((p + start) as &Char) as UInt64;
+            if c != 32 and c != 9 { break; }
+            start += 1;
+        }
+        let value = __io_parse_i64((p + start) as Char[]) catch |e| {
+            heap::free(line as &Void);
+            return error e;
+        };
+        heap::free(line as &Void);
+        return value;
+    }
+
+    // Reads one line and parses an unsigned 64-bit decimal integer.
+    func read_uint(): UInt64! {
+        let line = try readln();
+        let p = line as UInt64;
+        let start: UInt64 = 0;
+        while true {
+            let c = @((p + start) as &Char) as UInt64;
+            if c != 32 and c != 9 { break; }
+            start += 1;
+        }
+        let value = __io_parse_u64((p + start) as Char[]) catch |e| {
+            heap::free(line as &Void);
+            return error e;
+        };
+        heap::free(line as &Void);
+        return value;
+    }
+
+    // Reads one line and parses a decimal Real64 value. The temporary
+    // line buffer is released on both success and failure.
+    func read_real(): Real64! {
+        let line = try readln();
+        let p = line as UInt64;
+        let start: UInt64 = 0;
+        while true {
+            let c = @((p + start) as &Char) as UInt64;
+            if c != 32 and c != 9 { break; }
+            start += 1;
+        }
+        let value = __io_parse_real((p + start) as Char[]) catch |e| {
+            heap::free(line as &Void);
+            return error e;
+        };
+        heap::free(line as &Void);
+        return value;
     }
 
     // Reads all available input from standard input until the end

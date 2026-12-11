@@ -14,7 +14,7 @@ DOCUMENTED_COMMANDS = [
     "new", "new", "build", "check", "run", "test", "bench", "clean",
     "tree", "clippy", "fmt", "debug", "fetch", "search", "install",
     "uninstall", "update", "add", "remove", "list", "publish",
-    "meta", "config", "state", "shared", "disasm", "recovery", "link",
+    "meta", "config", "state", "shared", "recovery", "link",
 ]
 
 
@@ -332,32 +332,762 @@ class CliSurfaceTests(ProjectCase):
         binary = self.proj / "foreign-recovery"
         shutil.copy2("/bin/true", binary)
         r = run_paxsy("recovery", str(binary), cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue((self.proj / "foreign-recovery.recovered/src").is_dir())
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.proj / "foreign-recovery.recovered").exists())
         self.assertFalse((self.proj / "foreign-recovery.disasm").exists())
-        self.assertFalse((self.proj / "foreign-recovery.recovered/.recovery-asm").exists())
 
-    def test_recovery_of_foreign_binary_is_honest_about_assembly(self):
+    def test_recovery_lifts_simple_test_branch_return_diamond(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_boolean_diamond.s"
+        assembly.write_text(
+            ".intel_syntax noprefix\n"
+            ".text\n"
+            ".globl bool_choice\n"
+            ".type bool_choice,@function\n"
+            "bool_choice:\n"
+            "    test edi, edi\n"
+            "    je .Lzero\n"
+            "    mov eax, 1\n"
+            "    ret\n"
+            ".Lzero:\n"
+            "    mov eax, 0\n"
+            "    ret\n"
+            ".size bool_choice, .-bool_choice\n"
+            ".globl bool_choice_ne\n"
+            ".type bool_choice_ne,@function\n"
+            "bool_choice_ne:\n"
+            "    test esi, esi\n"
+            "    jne .Lnonzero\n"
+            "    mov eax, 0\n"
+            "    ret\n"
+            ".Lnonzero:\n"
+            "    mov eax, 1\n"
+            "    ret\n"
+            ".size bool_choice_ne, .-bool_choice_ne\n")
+        harness = self.tmp / "recovery_boolean_diamond_main.c"
+        harness.write_text(
+            "#include <stdio.h>\n"
+            "extern int bool_choice(int);\n"
+            "extern int bool_choice_ne(int, int);\n"
+            "int main(void) {\n"
+            "    printf(\"%d\\n\", bool_choice(0));\n"
+            "    printf(\"%d\\n\", bool_choice(1));\n"
+            "    printf(\"%d\\n\", bool_choice(-1));\n"
+            "    printf(\"%d\\n\", bool_choice((int)4294967296LL));\n"
+            "    printf(\"%d\\n\", bool_choice_ne(99, 0));\n"
+            "    printf(\"%d\\n\", bool_choice_ne(99, -1));\n"
+            "    printf(\"%d\\n\", bool_choice_ne(99, (int)4294967296LL));\n"
+            "    return 0;\n"
+            "}\n")
+        binary = self.tmp / "recovery-boolean-diamond"
+        obj = self.tmp / "recovery-boolean-diamond.o"
+        built_obj = subprocess.run([compiler, "-c", str(assembly), "-o", str(obj)],
+                                   capture_output=True, text=True)
+        self.assertEqual(built_obj.returncode, 0, built_obj.stderr)
+        linked = subprocess.run(
+            [compiler, "-fno-pie", "-no-pie", str(harness), str(obj), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        original = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(original.returncode, 0, original.stderr)
+
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        recovered_function = (root / "src/bool_choice.px").read_text()
+        self.assertIn("return if ((a & 4294967295) == 0) { 0 } else { 1 };", recovered_function)
+        recovered_ne = (root / "src/bool_choice_ne.px").read_text()
+        self.assertIn("func bool_choice_ne(a: Int64, b: Int64): Int64", recovered_ne)
+        self.assertIn("return if ((b & 4294967295) != 0) { 1 } else { 0 };", recovered_ne)
+        (root / "src/main.px").write_text(
+            "use std::inout;\nuse bool_choice;\nuse bool_choice_ne;\n"
+            "func main(): Void {\n"
+            '    std::inout::println("{bool_choice(0)}");\n'
+            '    std::inout::println("{bool_choice(1)}");\n'
+            '    std::inout::println("{bool_choice(-1)}");\n'
+            '    std::inout::println("{bool_choice(4294967296)}");\n'
+            '    std::inout::println("{bool_choice_ne(99, 0)}");\n'
+            '    std::inout::println("{bool_choice_ne(99, -1)}");\n'
+            '    std::inout::println("{bool_choice_ne(99, 4294967296)}");\n'
+            "}\n")
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        built_project = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(built_project.returncode, 0, built_project.stderr)
+        ran_project = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(ran_project.returncode, 0, ran_project.stderr)
+        self.assertEqual(ran_project.stdout, original.stdout)
+        self.assertEqual(ran_project.stdout, "0\n1\n1\n0\n0\n1\n0\n")
+
+    def test_recovery_lifts_cmp_signed_and_unsigned_return_diamonds(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_cmp_diamonds.s"
+        assembly.write_text(
+            ".intel_syntax noprefix\n.text\n"
+            ".globl signed_gt\n.type signed_gt,@function\nsigned_gt:\n"
+            "    cmp edi, 10\n    jg .Lsg_yes\n    mov eax, 0\n    ret\n"
+            ".Lsg_yes:\n    mov eax, 1\n    ret\n.size signed_gt, .-signed_gt\n"
+            ".globl unsigned_lt\n.type unsigned_lt,@function\nunsigned_lt:\n"
+            "    cmp edi, 10\n    jb .Lul_yes\n    mov eax, 0\n    ret\n"
+            ".Lul_yes:\n    mov eax, 1\n    ret\n.size unsigned_lt, .-unsigned_lt\n"
+            ".globl equal_64\n.type equal_64,@function\nequal_64:\n"
+            "    cmp rdi, 7\n    je .Leq_yes\n    mov eax, 0\n    ret\n"
+            ".Leq_yes:\n    mov eax, 1\n    ret\n.size equal_64, .-equal_64\n")
+        harness = self.tmp / "recovery_cmp_diamonds_main.c"
+        harness.write_text(
+            "#include <stdio.h>\n"
+            "extern int signed_gt(int); extern int unsigned_lt(int);\n"
+            "extern int equal_64(long long);\n"
+            "int main(void) {\n"
+            " printf(\"%d\\n\", signed_gt(11));\n"
+            " printf(\"%d\\n\", signed_gt(-1));\n"
+            " printf(\"%d\\n\", unsigned_lt(-1));\n"
+            " printf(\"%d\\n\", unsigned_lt(9));\n"
+            " printf(\"%d\\n\", equal_64(7));\n"
+            " printf(\"%d\\n\", equal_64(8)); return 0; }\n")
+        binary = self.tmp / "recovery-cmp-diamonds"
+        obj = self.tmp / "recovery-cmp-diamonds.o"
+        built_obj = subprocess.run([compiler, "-c", str(assembly), "-o", str(obj)],
+                                   capture_output=True, text=True)
+        self.assertEqual(built_obj.returncode, 0, built_obj.stderr)
+        linked = subprocess.run(
+            [compiler, "-fno-pie", "-no-pie", str(harness), str(obj), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        original = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(original.returncode, 0, original.stderr)
+
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        signed = (root / "src/signed_gt.px").read_text()
+        self.assertIn("((a & 4294967295) as Int32) > 10", signed)
+        unsigned = (root / "src/unsigned_lt.px").read_text()
+        self.assertIn("(a & 4294967295) < 10", unsigned)
+        equal = (root / "src/equal_64.px").read_text()
+        self.assertIn("a == 7", equal)
+        (root / "src/main.px").write_text(
+            "use std::inout; use signed_gt; use unsigned_lt; use equal_64;\n"
+            "func main(): Void {\n"
+            ' std::inout::println("{signed_gt(11)}");\n'
+            ' std::inout::println("{signed_gt(-1)}");\n'
+            ' std::inout::println("{unsigned_lt(-1)}");\n'
+            ' std::inout::println("{unsigned_lt(9)}");\n'
+            ' std::inout::println("{equal_64(7)}");\n'
+            ' std::inout::println("{equal_64(8)}");\n'
+            "}\n")
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        built = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, original.stdout)
+        self.assertEqual(ran.stdout, "1\n0\n0\n1\n1\n0\n")
+
+    def test_recovery_lifts_cmp_arithmetic_return_diamond(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_cmp_arithmetic.s"
+        assembly.write_text(
+            ".intel_syntax noprefix\n.text\n"
+            ".globl calc\n.type calc,@function\ncalc:\n"
+            "    cmp rdi, 10\n    jg .Lmul\n"
+            "    mov rax, rdi\n    sub rax, 4\n    ret\n"
+            ".Lmul:\n    mov rax, rdi\n    imul rax, rax, 3\n    ret\n"
+            ".size calc, .-calc\n")
+        harness = self.tmp / "recovery_cmp_arithmetic_main.c"
+        harness.write_text(
+            "#include <stdio.h>\nextern long long calc(long long);\n"
+            'int main(void) { printf("%lld\\n", calc(7)); '
+            'printf("%lld\\n", calc(11)); '
+            'printf("%lld\\n", calc(-9)); '
+            'printf("%lld\\n", calc(0)); '
+            'printf("%lld\\n", calc(9223372036854775807LL)); return 0; }\n')
+        binary = self.tmp / "recovery-cmp-arithmetic"
+        obj = self.tmp / "recovery-cmp-arithmetic.o"
+        built_obj = subprocess.run([compiler, "-c", str(assembly), "-o", str(obj)],
+                                   capture_output=True, text=True)
+        self.assertEqual(built_obj.returncode, 0, built_obj.stderr)
+        linked = subprocess.run(
+            [compiler, "-fno-pie", "-no-pie", str(harness), str(obj), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        original = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(original.returncode, 0, original.stderr)
+
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        recovered_source = (root / "src/calc.px").read_text()
+        self.assertIn("return if (a > 10) { (a * 3) } else { (a - 4) };", recovered_source)
+        (root / "src/main.px").write_text(
+            "use std::inout; use calc;\nfunc main(): Void {\n"
+            ' std::inout::println("{calc(7)}");\n'
+            ' std::inout::println("{calc(11)}");\n'
+            ' std::inout::println("{calc(-9)}");\n'
+            ' std::inout::println("{calc(0)}");\n'
+            ' std::inout::println("{calc(9223372036854775807)}");\n'
+            "}\n")
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        built = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, original.stdout)
+        self.assertEqual(ran.stdout.splitlines()[:4], ["3", "33", "-13", "-4"])
+
+    def test_recovery_defers_branching_functions_until_structured_translation(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_control_flow.c"
+        source.write_text(
+            "__attribute__((noinline)) int calc(int x) {\n"
+            "    if (x > 10) return x * 3;\n"
+            "    return x - 4;\n"
+            "}\n"
+            "int main(void) { return calc(7); }\n")
+        for level in ("0", "3"):
+            binary = self.tmp / f"recovery-O{level}"
+            built = subprocess.run(
+                [compiler, f"-O{level}", "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+                capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+            self.assertNotEqual(recovered.returncode, 0)
+            root = binary.with_name(binary.name + ".recovered")
+            # Unsupported control flow must not leave an empty fake project.
+            self.assertFalse(root.exists())
+            self.assertIn("no project was generated", recovered.stderr)
+
+    def test_recovery_lifts_dword_stack_bitwise_updates(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_dword_stack.s"
+        assembly.write_text(
+            ".intel_syntax noprefix\n"
+            ".text\n"
+            ".globl stack_bits\n"
+            ".type stack_bits,@function\n"
+            "stack_bits:\n"
+            "    push rbp\n"
+            "    mov rbp, rsp\n"
+            "    sub rsp, 16\n"
+            "    mov DWORD PTR [rbp-4], edi\n"
+            "    or DWORD PTR [rbp-4], 8\n"
+            "    xor DWORD PTR [rbp-4], 3\n"
+            "    shl DWORD PTR [rbp-4], 1\n"
+            "    inc DWORD PTR [rbp-4]\n"
+            "    mov eax, DWORD PTR [rbp-4]\n"
+            "    leave\n"
+            "    ret\n"
+            ".size stack_bits, .-stack_bits\n")
+        source = self.tmp / "recovery_dword_stack_main.c"
+        source.write_text(
+            "extern long stack_bits(long);\n"
+            "int main(void) { return (int)stack_bits(7); }\n")
+        binary = self.tmp / "recovery-dword-stack"
+        built = subprocess.run(
+            [compiler, "-c", str(assembly), "-o", str(self.tmp / "stack_bits.o")],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        linked = subprocess.run(
+            [compiler, "-O0", "-fno-pie", "-no-pie", str(source),
+             str(self.tmp / "stack_bits.o"), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        recovered_project = binary.with_name(binary.name + ".recovered")
+        recovered_source = recovered_project / "src/stack_bits.px"
+        self.assertTrue(recovered_source.is_file())
+        text = recovered_source.read_text()
+        self.assertIn("$", text)
+        self.assertIn("^", text)
+        self.assertIn("<<", text)
+        self.assertIn("4294967295", text)
+        checked = run_paxsy("check", cwd=recovered_project)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_recovery_cfg_reports_conditional_and_loop_edges(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_cfg.c"
+        source.write_text(
+            "__attribute__((noinline)) int choose(int x) {\n"
+            "    if (x > 10) return x * 3;\n"
+            "    return x - 4;\n"
+            "}\n"
+            "__attribute__((noinline)) int sum_to(int n) {\n"
+            "    int total = 0;\n"
+            "    while (n > 0) { total += n; --n; }\n"
+            "    return total;\n"
+            "}\n"
+            "__attribute__((naked,noinline)) int branch_phi(int x) {\n"
+            "    __asm__ volatile(\"test %edi,%edi; je 1f; mov $1,%eax; jmp 2f; 1: mov $2,%eax; 2: ret\");\n"
+            "}\n"
+            "__attribute__((naked,noinline)) int branch_phi_extra(int x, int y) {\n"
+            "    __asm__ volatile(\"test %esi,%esi; je 1f; jmp 2f; 1: test %edi,%edi; je 3f; mov $2,%eax; jmp 2f; 3: mov $3,%eax; 2: ret\");\n"
+            "}\n"
+            "int main(void) { return choose(sum_to(5)) + branch_phi(0) + branch_phi_extra(1, 0); }\n")
+        binary = self.tmp / "recovery-cfg"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertNotEqual(recovered.returncode, 0)
+        # Analysis is concise CLI output, never a generated project document.
+        self.assertRegex(recovered.stdout, r"Analysis: [1-9][0-9]* blocks")
+        self.assertRegex(recovered.stdout, r"[1-9][0-9]* branches")
+        self.assertRegex(recovered.stdout, r"[1-9][0-9]* natural loops")
+        self.assertRegex(recovered.stdout, r"[1-9][0-9]* register Phi candidates")
+        self.assertIn("Predicates:", recovered.stdout)
+        recovered_src = binary.with_name(binary.name + ".recovered") / "src"
+        self.assertFalse(recovered_src.parent.exists())
+
+    def test_recovery_tracks_condition_code_dependencies(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_flags.s"
+        assembly.write_text(
+            ".text\n"
+            ".globl flag_chain\n"
+            ".type flag_chain,@function\n"
+            "flag_chain:\n"
+            "    test %edi, %edi\n"
+            "    je .Lelse\n"
+            "    cmp $7, %edi\n"
+            "    jmp .Lmerge\n"
+            ".Lelse:\n"
+            "    test %esi, %esi\n"
+            "    lea (%rdi,%rsi,4), %rdx\n"
+            ".Lmerge:\n"
+            "    jne .Lyes\n"
+            "    mov $0, %eax\n"
+            "    ret\n"
+            ".Lyes:\n"
+            "    mov $1, %eax\n"
+            "    ret\n"
+            ".size flag_chain, .-flag_chain\n"
+            ".globl flag_inc_preserves_cf\n"
+            ".type flag_inc_preserves_cf,@function\n"
+            "flag_inc_preserves_cf:\n"
+            "    cmp $0, %edi\n"
+            "    inc %esi\n"
+            "    jb .Lcarry\n"
+            "    mov $0, %eax\n"
+            "    ret\n"
+            ".Lcarry:\n"
+            "    mov $1, %eax\n"
+            "    ret\n"
+            ".size flag_inc_preserves_cf, .-flag_inc_preserves_cf\n"
+            ".globl memory_address_probe\n"
+            ".type memory_address_probe,@function\n"
+            "memory_address_probe:\n"
+            "    mov 8(%rdi,%rsi,4), %rax\n"
+            "    mov -8(%rbp), %ecx\n"
+            "    ret\n"
+            ".size memory_address_probe, .-memory_address_probe\n")
+        source = self.tmp / "recovery_flags_main.c"
+        source.write_text(
+            "extern int flag_chain(int);\n"
+            "extern int flag_inc_preserves_cf(int, int);\n"
+            "int main(void) { return flag_chain(7) + flag_inc_preserves_cf(1, 2); }\n")
+        binary = self.tmp / "recovery-flags"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-pie", "-no-pie", str(source),
+             str(assembly), "-o", str(binary)], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertNotEqual(recovered.returncode, 0)
+        report = recovered.stdout
+        self.assertIn("Predicates:", report)
+        self.assertRegex(report, r"CMP [1-9][0-9]*")
+        self.assertRegex(report, r"TEST [1-9][0-9]*")
+        self.assertFalse((binary.with_name(binary.name + ".recovered")).exists())
+
+    def test_recovery_tracks_phi_incoming_values_and_uses(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_phi.s"
+        assembly.write_text(
+            ".text\n"
+            ".globl merge_value\n"
+            ".type merge_value,@function\n"
+            "merge_value:\n"
+            "    test %edi, %edi\n"
+            "    je .Lelse\n"
+            "    mov $1, %eax\n"
+            "    jmp .Lmerge\n"
+            ".Lelse:\n"
+            "    mov $2, %eax\n"
+            ".Lmerge:\n"
+            "    add %edi, %eax\n"
+            "    ret\n"
+            ".size merge_value, .-merge_value\n")
+        source = self.tmp / "recovery_phi_main.c"
+        source.write_text(
+            "extern int merge_value(int);\n"
+            "int main(void) { return merge_value(1); }\n")
+        binary = self.tmp / "recovery-phi"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-pie", "-no-pie", str(source),
+             str(assembly), "-o", str(binary)], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertNotEqual(recovered.returncode, 0)
+        report = recovered.stdout
+        self.assertIn("register Phi candidates", report)
+        self.assertFalse((binary.with_name(binary.name + ".recovered")).exists())
+
+    def test_recovery_lifts_optimized_integer_functions_to_paxsy(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_lift.c"
+        source.write_text(
+            "__attribute__((noinline)) long add(long a, long b) { return a + b; }\n"
+            "__attribute__((noinline)) long square(long x) { return x * x; }\n"
+            "__attribute__((noinline)) long scale(long x) { return x << 3; }\n"
+            "__attribute__((noinline)) long bit_and(long a, long b) { return a & b; }\n"
+            "__attribute__((noinline)) long bit_or(long a, long b) { return a | b; }\n"
+            "__attribute__((noinline)) long add_bias(long a, long b) { return a + b + 7; }\n"
+            "__attribute__((noinline)) long scale_factor(long x) { return x * 8; }\n"
+            "__attribute__((noinline)) long mask_byte(long x) { return x & 255; }\n"
+            "int main(void) { return (int)(add_bias(13, 5) + scale_factor(13) + mask_byte(269)); }\n")
+        for level in ("1", "2", "3"):
+            with self.subTest(optimization=level):
+                binary = self.tmp / f"recovery-lift-O{level}"
+                built = subprocess.run(
+                    [compiler, f"-O{level}", "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+                    capture_output=True, text=True)
+                self.assertEqual(built.returncode, 0, built.stderr)
+                recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+                self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                root = binary.with_name(binary.name + ".recovered")
+                add_text = (root / "src/add.px").read_text()
+                square_text = (root / "src/square.px").read_text()
+                scale_text = (root / "src/scale.px").read_text()
+                and_text = (root / "src/bit_and.px").read_text()
+                or_text = (root / "src/bit_or.px").read_text()
+                bias_text = (root / "src/add_bias.px").read_text()
+                factor_text = (root / "src/scale_factor.px").read_text()
+                mask_text = (root / "src/mask_byte.px").read_text()
+                self.assertIn("func add(a: Int64, b: Int64): Int64", add_text)
+                self.assertIn("// Adds the input values.", add_text)
+                self.assertIn("return (a + b);", add_text)
+                self.assertNotIn('asm "', add_text)
+                self.assertIn("func square(a: Int64): Int64", square_text)
+                self.assertIn("return (a * a);", square_text)
+                self.assertNotIn('asm "', square_text)
+                self.assertIn("func scale(a: Int64): Int64", scale_text)
+                self.assertIn("return (a * 8);", scale_text)
+                self.assertNotIn('asm "', scale_text)
+                self.assertIn("return (a & b);", and_text)
+                self.assertNotIn('asm "', and_text)
+                self.assertIn("// Computes the bitwise OR of the input values.", or_text)
+                self.assertIn("return (a $ b);", or_text)
+                self.assertNotIn('asm "', or_text)
+                self.assertIn("// Adds the input values and a constant offset.", bias_text)
+                self.assertIn("return ((a + b) + 7);", bias_text)
+                self.assertIn("// Scales the input value by a constant factor.", factor_text)
+                self.assertIn("return (a * 8);", factor_text)
+                self.assertIn("// Applies a bitwise mask to the input value.", mask_text)
+                self.assertIn("return (a & 255);", mask_text)
+                self.assertFalse((root / "RECOVERY.md").exists())
+                self.assertFalse((root / "tests").exists())
+                self.assertFalse((root / "benches").exists())
+                self.assertFalse((root / "assets").exists())
+                self.assertFalse((root / "docs").exists())
+                manifest = (root / f"{binary.name.lower().replace('-', '_')}.toml").read_text()
+                self.assertIn('[project]', manifest)
+                self.assertNotIn('Recovered Paxsy project', manifest)
+                self.assertNotIn("Recovered function:", add_text)
+                self.assertNotIn("ABI mapping:", add_text)
+                self.assertNotIn("arg0", add_text)
+                checked = run_paxsy("check", str(root), cwd=self.tmp)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                # Recovered functions must be importable from another Paxsy
+                # source file and retain the original C function results.
+                self.assertIn("module add_bias {", bias_text)
+                main = root / "src/main.px"
+                main.write_text(
+                    "use std::inout;\n"
+                    "use add_bias;\n"
+                    "use scale_factor;\n"
+                    "use mask_byte;\n"
+                    "func main(): Void {\n"
+                    "    let total: Int64 = add_bias(13, 5) + scale_factor(13) + mask_byte(269);\n"
+                    '    std::inout::println("{total}");\n'
+                    "}\n")
+                built_project = run_paxsy("build", str(root), cwd=self.tmp)
+                self.assertEqual(built_project.returncode, 0, built_project.stderr)
+                ran_project = run_paxsy("run", str(root), cwd=self.tmp)
+                self.assertEqual(ran_project.returncode, 0, ran_project.stderr)
+                self.assertEqual(ran_project.stdout, "142\n")
+                original_run = subprocess.run([str(binary)], capture_output=True)
+                self.assertEqual(original_run.returncode, 142)
+
+    def test_recovery_lifts_simple_rbp_stack_locals(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_stack_local.c"
+        source.write_text(
+            "__attribute__((noinline)) long stack_local(long value) {\n"
+            "    long temporary = value;\n"
+            "    temporary = temporary + 5;\n"
+            "    return temporary;\n"
+            "}\n"
+            "int main(void) { return (int)stack_local(37); }\n")
+        binary = self.tmp / "recovery-stack-local"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-omit-frame-pointer", "-fno-pie", "-no-pie",
+             str(source), "-o", str(binary)], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        source_text = (root / "src/stack_local.px").read_text()
+        self.assertIn("func stack_local(a: Int64): Int64", source_text)
+        self.assertIn("return (a + 5);", source_text)
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        (root / "src/main.px").write_text(
+            "use std::inout;\nuse stack_local;\n"
+            "func main(): Void {\n"
+            "    let result: Int64 = stack_local(37);\n"
+            '    std::inout::println("{result}");\n'
+            "}\n")
+        project_build = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(project_build.returncode, 0, project_build.stderr)
+        project_run = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(project_run.returncode, 0, project_run.stderr)
+        self.assertEqual(project_run.stdout, "42\n")
+
+    def test_recovery_bounds_stack_locals_to_explicit_frame_allocation(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_stack_frame.c"
+        source.write_text(
+            "__attribute__((noinline)) long frame_local(long value) {\n"
+            "    volatile long temporary = value;\n"
+            "    temporary = temporary + 9;\n"
+            "    return temporary;\n"
+            "}\n"
+            "int main(void) { return (int)frame_local(33); }\n")
+        binary = self.tmp / "recovery-stack-frame"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-omit-frame-pointer", "-mno-red-zone",
+             "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        self.assertTrue((root / "src/frame_local.px").is_file())
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        (root / "src/main.px").write_text(
+            "use std::inout;\nuse frame_local;\n"
+            "func main(): Void {\n"
+            '    let result: Int64 = frame_local(33);\n'
+            '    std::inout::println("{result}");\n'
+            "}\n")
+        project_build = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(project_build.returncode, 0, project_build.stderr)
+        project_run = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(project_run.returncode, 0, project_run.stderr)
+        self.assertEqual(project_run.stdout, "42\n")
+
+    def test_recovery_lifts_unsigned_32bit_stack_locals(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_stack_u32.c"
+        source.write_text(
+            "__attribute__((noinline)) unsigned int stack_u32(unsigned int value) {\n"
+            "    volatile unsigned int temporary = value;\n"
+            "    temporary = temporary + 5u;\n"
+            "    return temporary;\n"
+            "}\n"
+            "int main(void) { return (int)stack_u32(37u); }\n")
+        binary = self.tmp / "recovery-stack-u32"
+        built = subprocess.run(
+            [compiler, "-O0", "-fno-omit-frame-pointer", "-mno-red-zone",
+             "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        source_text = (root / "src/stack_u32.px").read_text()
+        self.assertIn("func stack_u32(a: Int64): Int64", source_text)
+        self.assertIn("4294967295", source_text)
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        (root / "src/main.px").write_text(
+            "use std::inout;\nuse stack_u32;\n"
+            "func main(): Void {\n"
+            "    let result: Int64 = stack_u32(37);\n"
+            '    std::inout::println("{result}");\n'
+            "}\n")
+        project_build = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(project_build.returncode, 0, project_build.stderr)
+        project_run = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(project_run.returncode, 0, project_run.stderr)
+        self.assertEqual(project_run.stdout, "42\n")
+
+    def test_recovery_sign_extends_dword_stack_slots(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        assembly = self.tmp / "recovery_signed_stack.s"
+        assembly.write_text(
+            ".intel_syntax noprefix\n"
+            ".text\n"
+            ".globl stack_signed\n"
+            ".type stack_signed,@function\n"
+            "stack_signed:\n"
+            "    push rbp\n"
+            "    mov rbp, rsp\n"
+            "    sub rsp, 16\n"
+            "    mov DWORD PTR [rbp-4], edi\n"
+            "    movsxd rax, DWORD PTR [rbp-4]\n"
+            "    leave\n"
+            "    ret\n"
+            ".size stack_signed, .-stack_signed\n")
+        harness = self.tmp / "recovery_signed_stack_main.c"
+        harness.write_text(
+            "extern long stack_signed(int);\n"
+            "int main(void) { return stack_signed((int)0x80000001u) == -2147483647L ? 0 : 1; }\n")
+        obj = self.tmp / "signed_stack.o"
+        assembled = subprocess.run(
+            [compiler, "-c", str(assembly), "-o", str(obj)],
+            capture_output=True, text=True)
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        binary = self.tmp / "recovery-signed-stack"
+        linked = subprocess.run(
+            [compiler, "-O0", "-fno-pie", "-no-pie", str(harness), str(obj),
+             "-o", str(binary)], capture_output=True, text=True)
+        self.assertEqual(linked.returncode, 0, linked.stderr)
+        original = subprocess.run([str(binary)], capture_output=True)
+        self.assertEqual(original.returncode, 0)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        recovered_text = (root / "src/stack_signed.px").read_text()
+        self.assertIn("as Int32", recovered_text)
+        self.assertIn("as Int64", recovered_text)
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        (root / "src/main.px").write_text(
+            "use std::inout;\nuse stack_signed;\n"
+            "func main(): Void {\n"
+            "    let result: Int64 = stack_signed(2147483649);\n"
+            '    std::inout::println("{result}");\n'
+            "}\n")
+        built = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "-2147483647\n")
+
+    def test_recovery_lifts_signed_conditional_moves_and_tracks_live_arguments(self):
+        import shutil
+        import subprocess
+        compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        source = self.tmp / "recovery_cmov.c"
+        source.write_text(
+            "__attribute__((noinline)) long choose_value(long x) { return x > 5 ? x + 3 : x - 2; }\n"
+            "__attribute__((noinline)) long max_value(long a, long b) { return a > b ? a : b; }\n"
+            "__attribute__((noinline)) long abs_value(long x) { return x < 0 ? -x : x; }\n"
+            "#include <stdio.h>\n"
+            "int main(void) {\n"
+            "    printf(\"%ld\\n\", choose_value(5));\n"
+            "    printf(\"%ld\\n\", choose_value(6));\n"
+            "    printf(\"%ld\\n\", choose_value(7));\n"
+            "    printf(\"%ld\\n\", max_value(3, 9));\n"
+            "    printf(\"%ld\\n\", max_value(9, 3));\n"
+            "    return 0;\n}\n")
+        binary = self.tmp / "recovery-cmov"
+        built = subprocess.run(
+            [compiler, "-O2", "-fno-inline", "-fno-pie", "-no-pie", str(source), "-o", str(binary)],
+            capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        recovered = run_paxsy("recovery", str(binary), cwd=self.tmp)
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        root = binary.with_name(binary.name + ".recovered")
+        choose = (root / "src/choose_value.px").read_text()
+        maximum = (root / "src/max_value.px").read_text()
+        self.assertIn("func choose_value(a: Int64): Int64", choose)
+        self.assertIn("if (a >= 6)", choose)
+        self.assertIn("func max_value(a: Int64, b: Int64): Int64", maximum)
+        self.assertIn("if (b >= a)", maximum)
+        self.assertFalse((root / "src/abs_value.px").exists())
+        main = root / "src/main.px"
+        main.write_text(
+            "use std::inout;\nuse choose_value;\nuse max_value;\n"
+            "func main(): Void {\n"
+            "    let choose_five: Int64 = choose_value(5);\n"
+            "    let choose_six: Int64 = choose_value(6);\n"
+            "    let choose_seven: Int64 = choose_value(7);\n"
+            "    let max_left: Int64 = max_value(3, 9);\n"
+            "    let max_right: Int64 = max_value(9, 3);\n"
+            '    std::inout::println("{choose_five}");\n'
+            '    std::inout::println("{choose_six}");\n'
+            '    std::inout::println("{choose_seven}");\n'
+            '    std::inout::println("{max_left}");\n'
+            '    std::inout::println("{max_right}");\n'
+            "}\n")
+        checked = run_paxsy("check", str(root), cwd=self.tmp)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        built_project = run_paxsy("build", str(root), cwd=self.tmp)
+        self.assertEqual(built_project.returncode, 0, built_project.stderr)
+        ran_project = run_paxsy("run", str(root), cwd=self.tmp)
+        self.assertEqual(ran_project.returncode, 0, ran_project.stderr)
+        original = subprocess.run([str(binary)], capture_output=True, text=True)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        self.assertEqual(ran_project.stdout, original.stdout)
+        self.assertEqual(ran_project.stdout, "3\n9\n10\n9\n9\n")
+
+    def test_recovery_does_not_emit_empty_or_fake_projects(self):
         import shutil
         binary = self.proj / "foreign program"
         shutil.copy2("/bin/true", binary)
         r = run_paxsy("recovery", str(binary), cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("Recovered project:", r.stdout)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no project was generated", r.stderr)
         recovered_project = self.proj / "foreign program.recovered"
-        recovered = recovered_project / "src"
-        self.assertTrue(recovered.is_dir())
-        recovered_files = list(recovered.glob("*.px"))
-        self.assertTrue(recovered_files)
-        self.assertIn("asm \"", recovered_files[0].read_text())
-        recovered_config = recovered_project / "foreign_program.toml"
-        self.assertTrue(recovered_config.is_file())
-        self.assertTrue((recovered_project / "tests/recovered_smoke.px").is_file())
-        self.assertTrue((recovered_project / "benches/recovered_smoke.px").is_file())
-        self.assertFalse((recovered_project / "RECOVERY.md").exists())
-        self.assertFalse((recovered_project / "std").exists())
-        checked = run_paxsy("check", str(recovered_project), cwd=self.proj)
-        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertFalse(recovered_project.exists())
+        self.assertFalse((self.proj / "foreign program.disasm").exists())
 
     def test_recovery_restores_multiple_source_files(self):
         main = self.proj / "src/main.px"
@@ -375,61 +1105,10 @@ class CliSurfaceTests(ProjectCase):
         self.assertEqual((restored / "src/helper.px").read_text(), helper.read_text())
         self.assertFalse((restored / "RECOVERY.md").exists())
         self.assertTrue((restored / "demo.toml").is_file())
-        self.assertTrue((restored / "tests/recovered_smoke.px").is_file())
-        self.assertTrue((restored / "benches/recovered_smoke.px").is_file())
-
-    def test_disasm_annotates_the_binary(self):
-        (self.proj / "src/main.px").write_text(
-            U + "func main(): Void { std::inout::println(\"hi\"); }\n")
-        r = run_paxsy("disasm", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm_dir = self.proj / "demo.disasm/src"
-        self.assertTrue(asm_dir.is_dir())
-        main_asm = (asm_dir / "main.asm").read_text()
-        self.assertIn("<main>", main_asm)
-        self.assertNotIn("prologue", main_asm)
-        self.assertIn("call", main_asm)
-        self.assertRegex(main_asm, r"(?m)^  000000000040[0-9a-f]+")
-
-    def test_disasm_has_one_simple_default_view(self):
-        (self.proj / "src/main.px").write_text(
-            "func helper(x: Int): Int { return x + 2; }\n"
-            "func main(): Void { let x: Int = helper(40); }\n")
-        r = run_paxsy("build", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        r = run_paxsy("disasm", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm_dir = self.proj / "demo.disasm/src"
-        self.assertTrue((asm_dir / "helper.asm").is_file())
-        self.assertTrue((asm_dir / "main.asm").is_file())
-        self.assertIn("add", (asm_dir / "helper.asm").read_text())
-
-    def test_disasm_rejects_presentation_flags(self):
-        r = run_paxsy("disasm", "--function", "main", cwd=self.proj)
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("unknown option", r.stderr)
-
-    def test_disasm_passes_unusual_binary_paths_without_a_shell(self):
-        import shutil
-        built = self.proj / "build/demo"
-        r = run_paxsy("build", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        odd = self.proj / "build" / "quoted ' ; touch PAXSY_DISASM_INJECTED"
-        shutil.copy2(built, odd)
-        r = run_paxsy("disasm", str(odd), cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        asm_dir = self.proj / "quoted ' ; touch PAXSY_DISASM_INJECTED.disasm/src"
-        self.assertTrue(asm_dir.is_dir())
-        self.assertFalse((self.proj / "PAXSY_DISASM_INJECTED").exists())
-
-    def test_disasm_uses_configured_build_output(self):
-        config = self.proj / "demo.toml"
-        config.write_text(config.read_text() +
-                          '\n[build]\noutput = "out/custom_demo"\n')
-        r = run_paxsy("disasm", cwd=self.proj)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue((self.proj / "out/custom_demo").is_file())
-        self.assertTrue((self.proj / "custom_demo.disasm/src/main.asm").is_file())
+        self.assertFalse((restored / "tests").exists())
+        self.assertFalse((restored / "benches").exists())
+        self.assertFalse((restored / "assets").exists())
+        self.assertFalse((restored / "docs").exists())
 
     def test_init_generates_compact_active_configuration(self):
         config = (self.proj / "demo.toml").read_text()

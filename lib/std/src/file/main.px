@@ -44,7 +44,9 @@ module file {
     // Opens the existing file at `path` with the given combination of
     // sys::O_* flags and returns it as a File.
     func File.open(path: Char[], flags: UInt32): File! {
-        let fd = try sys::open(path, flags, 0);
+        /* O_CREAT consumes the mode; 0o666 is the conventional default
+         * so a created file stays usable after umask is applied. */
+        let fd = try sys::open(path, flags, 0o666);
         return File {fd};
     }
 

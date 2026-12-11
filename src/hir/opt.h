@@ -19,22 +19,27 @@
 
 typedef struct {
     double cfg_seconds, prop_seconds, gvn_seconds, fold_seconds;
+    double inliner_seconds;
     double strength_seconds, store_seconds, dce_seconds, simplify_seconds;
     double sroa_seconds;
     unsigned long cfg_calls, prop_calls, gvn_calls, fold_calls;
+    unsigned long inliner_calls;
     unsigned long strength_calls, store_calls, dce_calls, simplify_calls;
     unsigned long sroa_calls;
     long cfg_changes, prop_changes, gvn_changes, fold_changes;
+    long inliner_changes;
     long strength_changes, store_changes, dce_changes, simplify_changes;
     long sroa_changes;
     unsigned long rounds;
 } OptProfile;
 
 typedef struct {
+    int level;           /* public tier 0..3 driving the pipeline      */
     int fold_constants;  /* evaluate constant expressions, fold branches */
     int strength_reduce; /* replace expensive ops with cheaper ones    */
     int dce;             /* drop dead lets and pure expression stmts   */
     int prop;            /* constant/copy propagation over locals      */
+    int inliner;         /* same-module function inlining              */
     int cfg;             /* CFG simplification and scalar SSA/SCCP     */
     int gvn;             /* global value numbering                     */
     int store;           /* dead-store elimination                     */
@@ -94,7 +99,8 @@ long opt_prop(HModule *m);          /* opt_prop.c      */
 long opt_simplify(HModule *m);      /* opt_simplify.c  */
 long opt_sroa(HModule *m);          /* opt_simplify.c  */
 long opt_store(HModule *m);         /* opt_store.c     */
-long opt_gvn(HModule *m);           /* opt_gvn.c       */
+long opt_gvn(HModule *m);
+long opt_inline(HModule *m);         /* opt_inline.c    */           /* opt_gvn.c       */
 long opt_cfg(HModule *m);           /* opt_cfg.c       */
 
 #endif /* PAXSY_OPT_H */

@@ -222,6 +222,13 @@ HNode *lower_expr(Lower *l, const Node *n) {
     case NK_BINARY:
         if (n->op == TK_ASSIGN || l_is_compound_assign(n->op))
             return lower_assign(l, n);
+        if (n->op == TK_SENDRECV) {
+            /* ch <- value */
+            HNode *s = lnode(l, HK_SEND, n->tok);
+            s->child[0] = lower_expr(l, n->child[0]);
+            s->child[1] = lower_expr(l, n->child[1]);
+            return s;
+        }
         if (l_binop_map(n->op) == (HBinOp)-1) break;
         {
             HNode *b = lnode(l, HK_BINOP, n->tok);
@@ -242,6 +249,7 @@ HNode *lower_expr(Lower *l, const Node *n) {
         case TK_KW_TRY:    k = HK_TRY;     uo = HUN_NEG;     break;
         case TK_KW_FREE:   k = HK_FREE;    uo = HUN_NEG;     break;
         case TK_KW_AWAIT:  k = HK_AWAIT;   uo = HUN_NEG;     break;
+        case TK_SENDRECV:  k = HK_RECV;    uo = HUN_NEG;     break;
         case TK_KW_ERROR:  k = HK_ERR_VAL; uo = HUN_NEG;     break;
         default: goto unsupported;
         }

@@ -4,8 +4,9 @@ naming unknown modules or unknown std members are refused in sema,
 and the Paxsy-written std::string helpers work end to end."""
 
 from pathlib import Path
+import subprocess
 
-from paxsy_testlib import ProjectCase, run_paxsy
+from paxsy_testlib import CMD, ProjectCase, run_paxsy
 
 
 class StdContractTests(ProjectCase):
@@ -28,6 +29,66 @@ class StdContractTests(ProjectCase):
         directive resolves the module declaration discovered in std sources and println runs."""
         r = run_paxsy("build", cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_inout_reads_typed_numbers_and_preserves_following_lines(self):
+        r = self.build_main(
+            "use std::inout;\n"
+            "func main(): Void! {\n"
+            "    let a = try std::inout::read_int();\n"
+            "    let b = try std::inout::read_int();\n"
+            "    let c = try std::inout::read_uint();\n"
+            '    try std::inout::println("sum={a + b + (c as Int64)}");\n'
+            "}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ran = subprocess.run(CMD + ["run"], cwd=self.proj, input=" -17\n+25\n8\n",
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "sum=16\n")
+
+    def test_inout_reads_real_values_for_decimal_calculations(self):
+        r = self.build_main(
+            "use std::inout;\n"
+            "func main(): Void! {\n"
+            "    let a = try std::inout::read_real();\n"
+            "    let b = try std::inout::read_real();\n"
+            "    let total = a + b;\n"
+            "    try std::inout::println_real(total);\n"
+            "}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ran = subprocess.run(CMD + ["run"], cwd=self.proj,
+                             input="-1.25e0\n2.75\n", capture_output=True,
+                             text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "1.500000\n")
+
+    def test_struct_fixed_array_fields_are_inline_and_mutable(self):
+        r = self.build_main(
+            "use std::inout;\n"
+            "static Packet = Struct { values: Int64[2], tag: UInt8 };\n"
+            "func main(): Void! {\n"
+            "    let packet: Packet = Packet {.tag=7, .values={3, 4}};\n"
+            "    packet.values[0] = 9;\n"
+            '    try std::inout::println("{packet.values[0]}|{packet.values[1]}|{packet.tag}");\n'
+            "}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ran = run_paxsy("run", cwd=self.proj)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "9|4|7\n")
+
+    def test_struct_named_initializers_and_narrow_field_mutation(self):
+        r = self.build_main(
+            "use std::inout;\n"
+            "static Person = Struct { name: Char[32], age: UInt8, active: Bool };\n"
+            "func main(): Void! {\n"
+            '    let person: Person = Person {.active=true, .age=21, .name="Ilia"};\n'
+            "    person.age = 12;\n"
+            "    person.name[0] = 'M';\n"
+            '    try std::inout::println("{person.name}|{person.age}|{person.active}");\n'
+            "}\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ran = run_paxsy("run", cwd=self.proj)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout, "Mlia|12|true\n")
 
     def test_std_string_strlen(self):
         r = self.build_main(

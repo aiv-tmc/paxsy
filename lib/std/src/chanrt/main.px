@@ -1,0 +1,242 @@
+/*
+ * Module: chanrt
+ *
+ * Runtime behind the chan type: bounded blocking channels over futexes,
+ * plus clone-based spawn for routine and async. The header is 72 bytes
+ * of UInt64 fields; the element buffer follows it.
+ */
+use heap;
+use mem;
+use sys;
+
+// Channel header field offsets in UInt64 units.
+static CH_ES = 0;    // element size in bytes
+static CH_CAP = 1;   // buffer capacity
+static CH_CNT = 2;   // buffered element count
+static CH_CLS = 3;   // closed flag
+static CH_SGF = 4;   // receiver wait generation
+static CH_SGE = 5;   // sender wait generation
+static CH_HEAD = 6;  // read cursor
+static CH_TAIL = 7;  // write cursor
+static CH_LOCK = 8;  // one-word lock at byte offset 64
+static CH_DATA = 72; // first element byte
+
+/* futex(2) with register staging: thread-safe unlike the global-cell
+ * pattern used by the syscall wrappers. Entry convention: rdi = uaddr,
+ * rsi = expected. */
+let __c_zero: UInt64;
+let __c_glob: UInt64;   // global "any channel changed" generation
+let __c_one: UInt64;
+let __c_stage: UInt64;
+let __c_num: UInt64;
+
+func px_fu_wait(w: &UInt64, expected: UInt64): Void;
+
+func px_fu_wake(w: &UInt64): Void {
+    __c_stage = 2147483647;
+    __c_num = 202;
+    volatile asm "mov rax, [__c_num]";
+    volatile asm "mov rdx, [__c_stage]";    // wake all
+    volatile asm "mov rsi, [__c_one]";      // FUTEX_WAKE
+    volatile asm "syscall";
+}
+
+/* Lock and spawn primitives emitted by the native backend (they need
+ * the `lock` prefix and clone trampoline the inline assembler does not
+ * model). */
+func __px_lock(c: &Void): Void;
+func __px_unlock(c: &Void): Void;
+func __px_spawn_raw(entry: UInt64, arg1: UInt64, arg2: UInt64, stack_top: UInt64): UInt64;
+
+// Clone flags: shared VM/fs/files/sighand + CLONE_THREAD.
+static CLONE_FLAGS = 256 $ 512 $ 1024 $ 2048 $ 65536;
+
+
+module chanrt {
+    // Creates a channel buffering `cap` elements of `elem_size` bytes.
+    func px_chan_new(elem_size: UInt64, cap: UInt64): &Void {
+        let total: UInt64 = CH_DATA + elem_size * cap;
+        let raw: &Void = heap::alloc(total) catch { 0 as UInt64 as &Void };
+        __c_one = 1;
+        let h: &UInt64 = raw as &UInt64;
+        h[CH_ES] = elem_size;
+        h[CH_CAP] = cap;
+        h[CH_CNT] = 0;
+        h[CH_CLS] = 0;
+        h[CH_SGF] = 0;
+        h[CH_SGE] = 0;
+        h[CH_HEAD] = 0;
+        h[CH_TAIL] = 0;
+        h[CH_LOCK] = 0;
+        return raw;
+    }
+
+    // One-word lock backed by the backend primitives.
+    func px_lock(c: &Void): Void {
+        __px_lock(c);
+    }
+
+    func px_unlock(c: &Void): Void {
+        __px_unlock(c);
+    }
+
+    /* Selector support: every state-changing channel operation bumps the
+     * global generation word and wakes it, so a select parked on the word
+     * rescan all its arms. The wake is cheap when nobody waits. */
+    func px_glob_bump(): Void {
+        __c_glob = __c_glob + 1;
+        px_fu_wake(&__c_glob);
+    }
+
+    /* Non-blocking receive: copies the value out and returns 1, or returns
+     * 0 without waiting. A closed, drained channel yields a zeroed value
+     * and returns 1, matching the blocking receive contract. */
+    func px_chan_try_recv(c: &Void, out: &Void): UInt64 {
+        let h: &UInt64 = c as &UInt64;
+        let es: UInt64 = h[CH_ES];
+        px_lock(c);
+        if h[CH_CNT] > 0 {
+            mem::copy(out, (c as UInt64 + CH_DATA + h[CH_HEAD] * es) as &Void, es);
+            h[CH_HEAD] = h[CH_HEAD] + 1;
+            if h[CH_HEAD] >= h[CH_CAP] { h[CH_HEAD] = 0; }
+            h[CH_CNT] = h[CH_CNT] - 1;
+            h[CH_SGE] = h[CH_SGE] + 1;
+            px_fu_wake(&h[CH_SGE]);
+            px_glob_bump();
+            px_unlock(c);
+            return 1;
+        }
+        if h[CH_CLS] != 0 {
+            for 0..es |i| { (out as &UInt8)[i] = 0; }
+            px_unlock(c);
+            return 1;
+        }
+        px_unlock(c);
+        return 0;
+    }
+
+    /* Non-blocking send: buffers the value and returns 1, or returns 0
+     * without waiting. A send to a closed channel is accepted and dropped,
+     * matching the blocking send contract. */
+    func px_chan_try_send(c: &Void, elem: &Void): UInt64 {
+        let h: &UInt64 = c as &UInt64;
+        let es: UInt64 = h[CH_ES];
+        px_lock(c);
+        if h[CH_CLS] != 0 {
+            px_unlock(c);
+            return 1;
+        }
+        if h[CH_CNT] < h[CH_CAP] {
+            mem::copy((c as UInt64 + CH_DATA + h[CH_TAIL] * es) as &Void,
+                      elem, es);
+            h[CH_TAIL] = h[CH_TAIL] + 1;
+            if h[CH_TAIL] >= h[CH_CAP] { h[CH_TAIL] = 0; }
+            h[CH_CNT] = h[CH_CNT] + 1;
+            h[CH_SGF] = h[CH_SGF] + 1;
+            px_fu_wake(&h[CH_SGF]);
+            px_glob_bump();
+            px_unlock(c);
+            return 1;
+        }
+        px_unlock(c);
+        return 0;
+    }
+
+    /* Parks the caller until any channel operation changes the global
+     * generation, unless it already differs from g0 (a change happened
+     * between the caller's scan and this call: no sleep is taken). */
+    func px_chan_wait(g0: UInt64): Void {
+        px_fu_wait(&__c_glob, g0);
+    }
+
+    /* Current generation snapshot; a select reads it before scanning
+     * its arms so a change between scan and park is never missed. */
+    func px_chan_gen(): UInt64 {
+        return __c_glob;
+    }
+
+        // Blocks until the value is buffered. A closed channel drops the
+        // value and returns.
+        func px_chan_send(c: &Void, elem: &Void): Void {
+            let h: &UInt64 = c as &UInt64;
+            let es: UInt64 = h[CH_ES];
+            while true {
+                px_lock(c);
+                if h[CH_CLS] != 0 {
+                    px_unlock(c);
+                    return;
+                }
+                if h[CH_CNT] < h[CH_CAP] {
+                    mem::copy((c as UInt64 + CH_DATA + h[CH_TAIL] * es) as &Void,
+                              elem, es);
+                    h[CH_TAIL] = h[CH_TAIL] + 1;
+                    if h[CH_TAIL] >= h[CH_CAP] { h[CH_TAIL] = 0; }
+                    h[CH_CNT] = h[CH_CNT] + 1;
+                    h[CH_SGF] = h[CH_SGF] + 1;
+                    px_fu_wake(&h[CH_SGF]);
+                    px_glob_bump();
+                    px_unlock(c);
+                    return;
+                }
+                h[CH_SGE] = h[CH_SGE] + 1;
+                let v: UInt64 = h[CH_SGE];
+                px_unlock(c);
+                px_fu_wait(&h[CH_SGE], v);
+            }
+        }
+
+        // Blocks until a value is buffered or the channel closes; copies
+        // the value out and returns 1, or returns 0 on a closed drain.
+        func px_chan_recv(c: &Void, out: &Void): UInt64 {
+            let h: &UInt64 = c as &UInt64;
+            let es: UInt64 = h[CH_ES];
+            while true {
+                px_lock(c);
+                if h[CH_CNT] > 0 {
+                    mem::copy(out, (c as UInt64 + CH_DATA + h[CH_HEAD] * es) as &Void,
+                              es);
+                    h[CH_HEAD] = h[CH_HEAD] + 1;
+                    if h[CH_HEAD] >= h[CH_CAP] { h[CH_HEAD] = 0; }
+                    h[CH_CNT] = h[CH_CNT] - 1;
+                    h[CH_SGE] = h[CH_SGE] + 1;
+                    px_fu_wake(&h[CH_SGE]);
+                    px_glob_bump();
+                    px_unlock(c);
+                    return 1;
+                }
+                if h[CH_CLS] != 0 {
+                    px_unlock(c);
+                    return 0;
+                }
+                h[CH_SGF] = h[CH_SGF] + 1;
+                let v: UInt64 = h[CH_SGF];
+                px_unlock(c);
+                px_fu_wait(&h[CH_SGF], v);
+            }
+        }
+
+        // Wakes every parked sender and receiver; future receivers drain
+        // the buffer and then observe the close.
+        /* Spawns a task on its own 1 MiB stack and returns the kernel task
+         * id. The entry point is a backend-emitted stub; the stack is not
+         * reclaimed after the task exits. */
+        func px_spawn(entry: UInt64, arg1: UInt64, arg2: UInt64): UInt64 {
+            let stack = heap::alloc(1048576) catch { return 0; };
+            let top = (stack as UInt64) + 1048576;
+            top = top - (top % 16);
+            return __px_spawn_raw(entry, arg1, arg2, top);
+        }
+
+        func px_chan_close(c: &Void): Void {
+            let h: &UInt64 = c as &UInt64;
+            px_lock(c);
+            h[CH_CLS] = 1;
+            h[CH_SGF] = h[CH_SGF] + 1;
+            h[CH_SGE] = h[CH_SGE] + 1;
+            px_fu_wake(&h[CH_SGF]);
+            px_fu_wake(&h[CH_SGE]);
+            px_glob_bump();
+            px_unlock(c);
+        }
+
+    }

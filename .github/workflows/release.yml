@@ -1,6 +1,6 @@
 # release.yml - publish a GitHub Release from a version tag.
 #
-# Trigger: push a tag like v1.0.0. Builds the compiler with gcc and
+# Trigger: push a tag like v1.0.1. Builds the compiler with gcc and
 # clang, runs the full suite, assembles the release tarball (binary,
 # lib/std, docs, vim files, install.sh), signs it with a checksum
 # and publishes the Release with notes generated from the tag range.
@@ -47,7 +47,10 @@ jobs:
           cp -r lib/std "$dist/std"
           cp README.md "$dist/"
           mkdir -p "$dist/docs"
-          cp docs/ToolchainUserManual.md docs/LanguageSpecification.md docs/CodeStyleGuide.md docs/StandardLibraryReference.md "$dist/docs/"
+          cp -r docs/lang docs/llm "$dist/docs/"
+          cp docs/README.md "$dist/docs/"
+          cp CONTRIBUTING.md "$dist/"
+          sh tools/package_skills.sh
           mkdir -p "$dist/editors/vim/ftdetect" "$dist/editors/vim/syntax"
           cp editors/vim/ftdetect/px.vim "$dist/editors/vim/ftdetect/"
           cp editors/vim/syntax/px.vim "$dist/editors/vim/syntax/"

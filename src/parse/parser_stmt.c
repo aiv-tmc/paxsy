@@ -74,7 +74,10 @@ static Node *pp_parse_for(Parser *p) {
     if (pp_at(p, TK_DOTDOT))
         pp_err(p, "for range requires a starting value before '..'");
     p->block_next++;
+    int saved_np = p->no_pipe;
+    p->no_pipe = 1;               /* the pipe opens the capture here */
     r->child[0] = pp_parse_bitor(p);
+    p->no_pipe = saved_np;
     p->block_next--;
     if (pp_at(p, TK_GT)) {                 /* 5>.. : inclusive          */
         r->flags |= NF_INCLUSIVE;
@@ -85,7 +88,9 @@ static Node *pp_parse_for(Parser *p) {
         else if (pp_ac(p, TK_ASSIGN)) r->flags |= NF_INCLUSIVE;  /* ..=10 */
         if (!pp_at(p, TK_PIPE) && !pp_at(p, TK_LBRACE)) {
             p->block_next++;
+            p->no_pipe = 1;                     /* pipe: capture */
             r->child[1] = pp_parse_bitor(p);    /* upper bound */
+            p->no_pipe = saved_np;
             p->block_next--;
         } else {
             pp_err(p, "for range requires an ending value after '..'");
@@ -190,7 +195,10 @@ static Node *pp_parse_select(Parser *p) {
             arm->flags |= NF_RECV;
             arm->child[0] = pp_parse_expr(p);
         } else {                            /* on ch <- value { } */
-            arm->child[1] = pp_parse_expr(p);
+            /* The channel operand stops below the send operator so
+             * the arm's own '<-' terminates it (pp_parse_expr would
+             * consume the whole 'ch <- value' as one send). */
+            arm->child[1] = pp_parse_ternary(p);
             pp_ex(p, TK_SENDRECV, "'<-' in select arm");
             arm->child[2] = pp_parse_expr(p);
         }
@@ -202,6 +210,25 @@ static Node *pp_parse_select(Parser *p) {
     return s;
 }
 
+/* A capture list before a block: |a, b| { ... } copies the named
+ * outer variables into the block's own scope, by value. */
+static Node *pp_parse_capture(Parser *p) {
+    Token t = *pp_pk(p, 0);
+    Node *cap = node_new(NK_CAPTURE, t);
+    pp_ex(p, TK_PIPE, "capture list");
+    while (pp_at(p, TK_IDENT)) {
+        Node *v = node_new(NK_LET, *pp_pk(p, 0));
+        v->name = pp_strndup(pp_pk(p, 0)->start, pp_pk(p, 0)->len);
+        node_add(cap, v);
+        p->pos++;
+        if (!pp_at(p, TK_COMMA)) break;
+        p->pos++;
+    }
+    pp_ex(p, TK_PIPE, "capture list");
+    cap->child[0] = pp_parse_block(p);
+    return cap;
+}
+
 Node *pp_parse_stmt(Parser *p) {
     Token t = *pp_pk(p, 0);
     switch (t.kind) {
@@ -211,6 +238,7 @@ Node *pp_parse_stmt(Parser *p) {
     case TK_KW_FUNC:     return pp_parse_func(p);
     case TK_KW_LET:      return pp_parse_let(p);
     case TK_LBRACE:      return pp_parse_block(p);
+    case TK_PIPE:        return pp_parse_capture(p);
     case TK_KW_IF:       return pp_parse_if(p, 0);
     case TK_KW_WHILE: {
         p->pos++;
@@ -252,9 +280,12 @@ Node *pp_parse_stmt(Parser *p) {
         pp_ex(p, TK_SEMI, "';' after free");
         return stmt;
     }
-    case TK_KW_DEFER: {
+    case TK_KW_DEFER:
+    case TK_KW_ERRDEFER: {
+        int errd = t.kind == TK_KW_ERRDEFER;
         p->pos++;
         Node *d = node_new(NK_DEFER, t);
+        if (errd) d->flags |= NF_ERRDEFER;
         d->child[0] = pp_parse_stmt(p);
         return d;
     }

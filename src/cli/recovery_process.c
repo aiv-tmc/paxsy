@@ -7,8 +7,9 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
-/* Produce a machine-level listing for binaries without Paxsy source
- * metadata. The path is passed as an argv item; no shell is involved. */
+/* Produce an Intel-syntax machine listing for binaries without Paxsy source
+ * metadata. Recovery analysis and lifting use Intel destination-first operands.
+ * The path is passed as an argv item; no shell is involved. */
 FILE *objdump_open(const char *path, pid_t *child_pid) {
     int fds[2];
     pid_t pid;
@@ -25,7 +26,7 @@ FILE *objdump_open(const char *path, pid_t *child_pid) {
             dup2(null_fd, STDERR_FILENO);
             close(null_fd);
         }
-        execlp("objdump", "objdump", "-d", "--wide", "-C", "--",
+        execlp("objdump", "objdump", "-d", "--wide", "-C", "-M", "intel", "--",
                path, (char *)NULL);
         _exit(127);
     }

@@ -1,0 +1,108 @@
+{
+  "name": "paxsy-language",
+  "displayName": "Paxsy Language Support",
+  "description": "Paxsy syntax highlighting and compiler commands for Visual Studio Code.",
+  "version": "1.0.3",
+  "publisher": "paxsy",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aiv-tmc/paxsy.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/aiv-tmc/paxsy",
+  "bugs": {
+    "url": "https://github.com/aiv-tmc/paxsy/issues"
+  },
+  "icon": "images/paxsy.png",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "paxsy",
+    "language",
+    "compiler",
+    "systems programming"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:paxsy"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "paxsy",
+        "aliases": [
+          "Paxsy",
+          "paxsy"
+        ],
+        "extensions": [
+          ".px"
+        ],
+        "configuration": "./syntaxes/px.language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "paxsy",
+        "scopeName": "source.px",
+        "path": "./syntaxes/px.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "paxsy.check",
+        "title": "Paxsy: Check Project"
+      },
+      {
+        "command": "paxsy.build",
+        "title": "Paxsy: Build Project"
+      },
+      {
+        "command": "paxsy.run",
+        "title": "Paxsy: Run Project"
+      },
+      {
+        "command": "paxsy.test",
+        "title": "Paxsy: Discover Tests"
+      },
+      {
+        "command": "paxsy.clippy",
+        "title": "Paxsy: Clippy"
+      },
+      {
+        "command": "paxsy.format",
+        "title": "Paxsy: Format Project"
+      },
+      {
+        "command": "paxsy.clean",
+        "title": "Paxsy: Clean Project"
+      }
+    ],
+    "configuration": {
+      "title": "Paxsy",
+      "properties": {
+        "paxsy.path": {
+          "type": "string",
+          "default": "paxsy",
+          "description": "Path to the Paxsy compiler executable."
+        },
+        "paxsy.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run `paxsy check` when a Paxsy source file is saved."
+        }
+      }
+    }
+  },
+  "files": [
+    "extension.js",
+    "syntaxes/**",
+    "images/**",
+    "LICENSE"
+  ]
+}

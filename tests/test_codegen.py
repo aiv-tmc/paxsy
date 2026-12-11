@@ -87,6 +87,41 @@ class CodegenEndToEndTests(ProjectCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "start\nok\n")
 
+    def test_nested_calls_preserve_live_expression_temporaries(self):
+        """Callee parameter spills must not overwrite a caller's saved operand.
+
+        The native backend previously spilled register parameters at positive
+        rbp offsets. A call made while the left operand of a binary expression
+        was pushed there overwrote that operand with the callee's first arg.
+        This also exercises stack-passed arguments while a temporary is live.
+        """
+        (self.proj / "src/main.px").write_text(
+            "use std::inout;\n"
+            "func choose_value(x: Int64): Int64 {\n"
+            "    if x > 5 { return x + 3; }\n"
+            "    return x - 2;\n"
+            "}\n"
+            "func max_value(a: Int64, b: Int64): Int64 {\n"
+            "    if a > b { return a; }\n"
+            "    return b;\n"
+            "}\n"
+            "func sum7(a: Int64, b: Int64, c: Int64, d: Int64,\n"
+            "          e: Int64, f: Int64, g: Int64): Int64 {\n"
+            "    return a + b + c + d + e + f + g;\n"
+            "}\n"
+            "func main(): Void! {\n"
+            "    let total = choose_value(7) + max_value(12, 9);\n"
+            "    let stack_total = 10 + sum7(1, 2, 3, 4, 5, 6, 7);\n"
+            "    std::inout::println(\"{total}|{stack_total}\");\n"
+            "}\n")
+        checked = run_paxsy("check", cwd=self.proj)
+        self.assertEqual(checked.returncode, 0, checked.stderr + checked.stdout)
+        built = run_paxsy("build", cwd=self.proj)
+        self.assertEqual(built.returncode, 0, built.stderr + built.stdout)
+        executed = run_paxsy("run", cwd=self.proj)
+        self.assertEqual(executed.returncode, 0, executed.stderr + executed.stdout)
+        self.assertEqual(executed.stdout, "22|38\n")
+
     def test_error_codes_propagate(self):
         """A T! function returns {value, err}; try unwraps and
         propagates, and main exits with the error code."""

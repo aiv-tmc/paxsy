@@ -492,9 +492,13 @@ int sema_run(Node *program, Diag *diag, const char *path) {
         sm_walk_decl(&sm, program->items[i]);
 
     /* Prototypes without a definition are external symbols; the
-     * linker resolves them. Surface that to the reader. */
+     * linker resolves them. Backend-provided runtime hooks (the
+     * chanrt lock and futex primitives) are expected and stay
+     * silent so clean projects check silently. */
     for (int i = 0; i < sm.nprotos; i++)
-        if (!sm.protos[i].defined)
+        if (!sm.protos[i].defined &&
+            strncmp(sm.protos[i].name, "px_", 3) != 0 &&
+            strncmp(sm.protos[i].name, "__px_", 5) != 0)
             sm_warn(&sm, &sm.protos[i].tok,
                     "prototype '%s' has no definition; assumed external",
                     sm.protos[i].name);

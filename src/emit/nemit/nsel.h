@@ -10,9 +10,9 @@
  * values live in 64-bit registers; function arguments travel in rdi,
  * rsi, rdx, rcx, r8, r9 and are spilled into parameter slots by the
  * prologue; a plain result returns in rax; a T! result returns the
- * payload in rax and the error code in rdx. Locals occupy rbp-
- * relative slots with per-slot sizes (arrays inline), parameters stay
- * in their incoming stack slots above rbp.
+ * payload in rax and the error code in rdx. Parameters and locals occupy
+ * private rbp-relative frame slots (arrays inline); incoming stack
+ * arguments are copied into those slots before the body executes.
  */
 
 #include "common.h"
@@ -78,8 +78,35 @@ typedef struct {
      * when the HK_LABEL statement is entered and filled with the
      * target labels by the loop statement it wraps; the sentinel -1
      * marks an entry whose loop has not started yet. */
-    struct { const char *name; int brk; int cont; } named[16];
+    struct { const char *name; int brk; int cont; int mrk; } named[16];
     int nnamed;
+    /* Defer chain. Deferred statements run on every function exit path
+     * (fallthrough, early return, and error propagation) in LIFO order.
+     * The chain head lives in a frame slot; each structured block saves
+     * the head in a marker slot so its drains stop at the scope edge. */
+    int has_def;         /* the current function uses the defer chain   */
+    int dhead;           /* rbp offset of the chain-head slot           */
+    int drsp;            /* rbp offset of the stub-entry rsp save slot  */
+    int dmark_base;      /* rbp offset of marker region (slot d: -8d)   */
+    int dmax;            /* deepest structured-block nesting            */
+    int blkdepth;        /* compile-time structured block depth         */
+    int cur_mrk;         /* innermost enclosing block marker offset     */
+    int brk_mrk[16];     /* innermost loop body markers (break)         */
+    int cont_mrk[16];    /* innermost loop body markers (continue)      */
+    int d_lbl[64];       /* pending defer stub labels                   */
+    int pxlock_done;     /* channel lock primitives emitted             */
+    /* Pending routine/async stubs: emitted after the function body. */
+    int rt_lbl[64];
+    const HNode *rt_body[64];
+    int rt_frame[64];
+    int rt_flags[64];    /* 1 = async */
+    int rt_chan[64];     /* scratch offset of the result channel */
+    int rt_val[64];      /* scratch offset of the async result word */
+    int frame_bytes;     /* current function frame size (for stubs) */
+    int maxslot;         /* number of local slots (for capture copies) */
+    int rt_n;
+    const HNode *d_body[64];
+    int ndef;            /* number of recorded defer stubs              */
 } NSel;
 
 enum { NSECT_RO = 0, NSECT_DATA = 1 };
@@ -126,6 +153,17 @@ void nsel_func(NSel *s, const HNode *f);
 /* Emits one statement (see nsel_stmt.c). */
 void nstmt(NSel *s, const HNode *n);
 
+/* Channel runtime helpers (nsel_expr.c). */
+int nrt_find(NSel *s, const char *name);
+int32_t nslot8(NSel *s);
+void nemit_pxlock(NSel *s, NXBuf *b, const char *name, int is_lock);
+void nemit_fuwait(NSel *s, NXBuf *b);
+void nemit_spawnraw(NSel *s, NXBuf *b);
+void nensure_chanrt(NSel *s);
+
+/* Drain the defer chain (see nsel_stmt.c). */
+void ndrain_to(NSel *s, int marker, int errmode);
+
 /* Emits one value expression into rax (see nsel_expr.c). */
 void nexpr(NSel *s, const HNode *n);
 
@@ -137,6 +175,8 @@ void nalloc_named(NSel *s, const HType *t);
  * interpretation when needed (see nsel_expr.c). */
 void nstore_convert(NSel *s, const HType *tgt, const HType *val);
 void nstore_convert_mem(NSel *s, const HType *tgt, const HType *val);
+void nstore_mem_width(NSel *s, NXReg base, int32_t disp,
+                      const HType *type, NXReg value);
 
 /* Emits the address of an l-value into rax (see nsel_expr.c). */
 void nlval(NSel *s, const HNode *n);
@@ -149,9 +189,9 @@ void naddr_index(NSel *s, const HNode *n);
  * loff[] is filled by nsel_func before the body runs). */
 #define nslot_off(s, k) ((s)->loff[k])
 
-/* Stack-byte offset of parameter `i` above rbp: the saved rbp and
- * the return address occupy the two words below the first
- * argument. */
-#define nparam_off(i) (16 + 8 * (i))
+/* Frame-byte offset of parameter `i`. Parameters are spilled into
+ * the callee's own frame, never into the caller's outgoing area:
+ * doing so would overwrite expression temporaries kept on the stack. */
+#define nparam_off(i) (-8 * ((i) + 1))
 
 #endif /* PAXSY_NSEL_H */

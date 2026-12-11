@@ -18,7 +18,7 @@ class ProjectTests(unittest.TestCase):
                                 cwd=cwd or self.tmp,
                                 capture_output=True, text=True)
 
-    def test_recovery_accepts_binary_paths_with_shell_quotes(self):
+    def test_recovery_accepts_quoted_paths_without_creating_empty_projects(self):
         proj = self.tmp / "demo"
         self.paxsy("new", "demo")
         built = self.paxsy("build", str(proj))
@@ -26,12 +26,9 @@ class ProjectTests(unittest.TestCase):
         quoted = self.tmp / "binary ' with spaces"
         shutil.copy2(proj / "build/demo", quoted)
         recovered = self.paxsy("recovery", str(quoted))
-        self.assertEqual(recovered.returncode, 0, recovered.stderr)
-        recovered_src = self.tmp / "binary ' with spaces.recovered" / "src"
-        self.assertTrue(recovered_src.is_dir())
-        recovered_files = list(recovered_src.glob("*.px"))
-        self.assertTrue(recovered_files)
-        self.assertIn("asm \"", recovered_files[0].read_text())
+        self.assertNotEqual(recovered.returncode, 0)
+        self.assertIn("no project was generated", recovered.stderr)
+        self.assertFalse((self.tmp / "binary ' with spaces.recovered").exists())
 
     def test_windows_target_emits_only_the_pe_executable(self):
         proj = self.tmp / "windows_demo"

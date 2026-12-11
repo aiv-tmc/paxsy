@@ -1,0 +1,11 @@
+module numeric {
+    func generic_add(static T, left, right): T {
+        return left + right;
+    }
+
+    func generic_mix(static T, value): T {
+        let first = value + value;
+        let second = first * value;
+        return second - value;
+    }
+}

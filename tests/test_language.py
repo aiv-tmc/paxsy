@@ -137,6 +137,20 @@ POSITIVE = [
     ("static_struct", U + "static Point = Struct { x: Int, y: Int };\nfunc main(): Void { let p: Point = Point {1, 2}; std::inout::println(\"v={p.x + p.y}\"); }\n", "v=3\n"),
     ("static_enum", U + "static E = Enum { A, B };\nfunc main(): Void { let e: E = E.B; std::inout::println(\"e={e as Int}\"); }\n", "e=1\n"),
     ("static_union", U + "static U = Union { i: Int32, r: Real64 };\nfunc main(): Void { let u: U; u.i = 7; std::inout::println(\"u={u.i}\"); }\n", "u=7\n"),
+
+    # Real64 string interpolation through std::fmt::real_to_str
+    ("interp_real_positive", U + "func main(): Void { let pi: Real64 = 3.141592653589793; std::inout::println(\"pi={pi}\"); }\n", "pi=3.141592653589793\n"),
+    ("interp_real_negative", U + "func main(): Void { let x: Real64 = -0.5; std::inout::println(\"x={x}\"); }\n", "x=-0.5\n"),
+    ("interp_real_literal", U + "func main(): Void { std::inout::println(\"x={1.5}\"); }\n", "x=1.5\n"),
+    ("interp_real_scientific", U + "func main(): Void { std::inout::println(\"x={1.5e30} y={2.5e-7}\"); }\n", "x=1.50e+30 y=2.5e-7\n"),
+    ("interp_real_expression", U + "func main(): Void { let pi: Real64 = 3.141592653589793; std::inout::println(\"s={pi + 1.0}\"); }\n", "s=4.141592653589793\n"),
+    ("interp_real_multiple", U + "func main(): Void { let pi: Real64 = 3.141592653589793; std::inout::println(\"a={1.5} b={pi} c={-pi} d={42}\"); }\n", "a=1.5 b=3.141592653589793 c=-3.141592653589793 d=42\n"),
+    ("interp_real_zero_whole", U + "func main(): Void { std::inout::println(\"z={0.0} w={42.0} n={-0.0}\"); }\n", "z=0 w=42.0 n=-0\n"),
+
+    # union member reinterpretation in both directions
+    ("union_real_to_bits", U + "static FB = Union { f: Real64, u: UInt64 };\nfunc main(): Void { let b: FB; b.f = 3.14159; std::inout::println(\"u={b.u}\"); }\n", "u=4614256650576692846\n"),
+    ("union_bits_to_real", U + "static FB = Union { f: Real64, u: UInt64 };\nfunc main(): Void { let b: FB; b.u = 4614256656552045848; std::inout::println(\"f={b.f}\"); }\n", "f=3.141592653589793\n"),
+    ("union_static_real_array", U + "static P: Real64[4] = { 1.0, 10.0, 100.0, 1000.0 };\nfunc main(): Void { std::inout::println(\"p={P[2]}\"); }\n", "p=100.0\n"),
     ("static_func", U + "static Double = func(x: Int): Int { return x * 2; };\nfunc main(): Void { std::inout::println(\"d={Double(4)}\"); }\n", "d=8\n"),
 
     # catch: handler yields the operand type or diverges
@@ -186,6 +200,24 @@ POSITIVE = [
 
     # inline assembly statement
     ("inline_asm", U + "func main(): Void { asm \"nop\"; std::inout::println(\"ok\"); }\n", "ok\n"),
+
+    # select: multiplexed channel wait (issue #74 workstream)
+    ("select_recv_arm", U + "func main(): Void! { let ch: chan Int32 = chan; ch <- 42; select { on let v = <- ch { try std::inout::println(\"v={v}\"); } } }\n", "v=42\n"),
+    ("select_send_arm", U + "func main(): Void! { let ch: chan Int32 = chan; select { on ch <- 7 { try std::inout::println(\"sent\"); } } try std::inout::println(\"drain={<- ch}\"); }\n", "sent\ndrain=7\n"),
+    ("select_first_ready_wins", U + "func main(): Void! { let a: chan Int32 = chan; let b: chan Int32 = chan; a <- 1; b <- 2; select { on let v = <- a { try std::inout::println(\"a={v}\"); } on let v = <- b { try std::inout::println(\"b={v}\"); } } }\n", "a=1\n"),
+    ("select_else_when_idle", U + "func main(): Void! { let ch: chan Int32 = chan; select { on let v = <- ch { try std::inout::println(\"v={v}\"); } else { try std::inout::println(\"default\"); } } }\n", "default\n"),
+    ("select_recv_then_else_arm", U + "func main(): Void! { let ch: chan Int32 = chan; ch <- 5; select { on let v = <- ch { try std::inout::println(\"got={v}\"); } else { try std::inout::println(\"default\"); } } }\n", "got=5\n"),
+    ("select_arm_name_reuse", U + "func main(): Void! { let a: chan Int32 = chan; let b: chan Int32 = chan; a <- 1; b <- 2; select { on let v = <- a { try std::inout::println(\"a={v}\"); } on let v = <- b { try std::inout::println(\"b={v}\"); } } }\n", "a=1\n"),
+    ("select_blocks_until_ready", U + "func main(): Void! { let ch: chan Int32 = chan; routine { let s: UInt64 = 0; for 0..500000 |i| { s = s + i; } ch <- 99; } select { on let v = <- ch { try std::inout::println(\"v={v}\"); } } }\n", "v=99\n"),
+    ("select_blocks_until_ready", U + "func main(): Void! { let ch: chan Int32 = chan; routine { let s: UInt64 = 0; for 0..500000 |i| { s = s + i; } ch <- 99; } select { on let v = <- ch { try std::inout::println(\"v={v}\"); } } }\n", "v=99\n"),
+
+    # inliner (on by default since 1.0.4): statement, let and return
+    # positions, plus for/catch slot remapping across the call
+    ("inline_let_position", U + "func get_x(): Int { let x: Int = 40; return x; }\nfunc main(): Void { let v: Int = get_x() + 2; std::inout::println(\"v={v}\"); }\n", "v=42\n"),
+    ("inline_stmt_position", U + "func ping(): Int { let p: Int = 7; return p; }\nfunc main(): Void { let total: Int = 0; ping(); total = ping() + total; std::inout::println(\"t={total}\"); }\n", "t=7\n"),
+    ("inline_return_position", U + "func inner(): Int { let k: Int = 6; return k; }\nfunc outer(): Int { return inner(); }\nfunc main(): Void { std::inout::println(\"v={outer() * 7}\"); }\n", "v=42\n"),
+    ("inline_callee_loop_slots", U + "func sum3(): Int { let r: Int = 0; for 0..3 |i| { r = r + i; } return r; }\nfunc main(): Void { let acc: Int = 0; for 0..3 |i| { acc = acc + i; } std::inout::println(\"v={acc + sum3()}\"); }\n", "v=6\n"),
+    ("inline_pass_body_callee", U + "func noop(): Void { pass; }\nfunc main(): Void { noop(); std::inout::println(\"ok\"); }\n", "ok\n"),
 ]
 
 # (name, source, fragment that the diagnostic must contain)
@@ -205,6 +237,7 @@ NEGATIVE = [
     ("return_requires_semicolon", "func main(): Void { return }\n", "';' after return"),
     ("return_value_requires_semicolon", "func value(): Int { return 42 }\nfunc main(): Void { pass; }\n", "';' after return"),
     ("catch_binding_outside_scope", U + "func fail(): Int! { return error 5; }\nfunc main(): Void { let value: Int = fail() catch |code| { 7; }; std::inout::println(\"code={code}\"); }\n", "unknown variable or function"),
+    ("select_arm_name_leaks", U + "func main(): Void! { let ch: chan Int32 = chan; select { on let v = <- ch { pass; } else { pass; } } try std::inout::println(\"{v}\"); }\n", "unknown variable or function"),
 ]
 
 

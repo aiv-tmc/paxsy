@@ -63,6 +63,26 @@ jobs:
           ./build/linked | grep -q 'Hello, World'
           cd .. && rm -rf smoke
 
+  macos:
+    name: build + suite (clang on macos)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: strict-warning build
+        env:
+          CC: clang
+        run: make clean && make CFLAGS="-std=c99 -O2 -Wall -Wextra -Werror"
+      - name: unit suite
+        run: make test
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j
+      - name: grammar fuzz (300 programs)
+        run: cd tests && FUZZ_N=300 PAXSY_CMD=../paxsy python3 test_fuzz.py
+
   asan:
     runs-on: ubuntu-latest
     steps:
@@ -127,7 +147,10 @@ jobs:
           cp -r lib/std "paxsy-$ver/std"
           cp README.md "paxsy-$ver/"
           mkdir -p "paxsy-$ver/docs"
-          cp docs/ToolchainUserManual.md docs/LanguageSpecification.md docs/CodeStyleGuide.md docs/StandardLibraryReference.md "paxsy-$ver/docs/"
+          cp -r docs/lang docs/llm "paxsy-$ver/docs/"
+          cp docs/README.md "paxsy-$ver/docs/"
+          cp CONTRIBUTING.md "paxsy-$ver/"
+          sh tools/package_skills.sh
           tar -czf "paxsy-$ver.tar.gz" "paxsy-$ver"
           sha256sum "paxsy-$ver.tar.gz" > "paxsy-$ver.tar.gz.sha256"
       - uses: actions/upload-artifact@v4

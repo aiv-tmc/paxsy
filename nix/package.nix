@@ -1,7 +1,7 @@
 { stdenv, lib }:
 stdenv.mkDerivation rec {
   pname = "paxsy";
-  version = "1.0.0";
+  version = "1.0.3";
   src = lib.cleanSourceWith {
     src = ../.;
     filter = path: type:
@@ -34,11 +34,14 @@ stdenv.mkDerivation rec {
     cp -r lib/std $out/lib/paxsy/std
     chmod -R u+w $out/lib/paxsy/std
     install -Dm644 README.md $out/share/doc/paxsy/README.md
-    install -Dm644 docs/LanguageSpecification.md $out/share/doc/paxsy/LanguageSpecification.md
-    install -Dm644 docs/ToolchainUserManual.md $out/share/doc/paxsy/ToolchainUserManual.md
-    install -Dm644 docs/StandardLibraryReference.md $out/share/doc/paxsy/StandardLibraryReference.md
-    install -Dm644 docs/LanguageDeveloperGuide.md $out/share/doc/paxsy/LanguageDeveloperGuide.md
-    install -Dm644 docs/LLMIntegrationGuide.md $out/share/doc/paxsy/LLMIntegrationGuide.md
+    install -Dm644 docs/lang/LanguageSpecification.md $out/share/doc/paxsy/LanguageSpecification.md
+    install -Dm644 docs/lang/ToolchainUserManual.md $out/share/doc/paxsy/ToolchainUserManual.md
+    install -Dm644 docs/lang/StandardLibraryReference.md $out/share/doc/paxsy/StandardLibraryReference.md
+    install -Dm644 docs/lang/CodeStyleGuide.md $out/share/doc/paxsy/CodeStyleGuide.md
+    install -Dm644 docs/lang/README.md $out/share/doc/paxsy/lang/README.md
+    install -Dm644 docs/README.md $out/share/doc/paxsy/README.md
+    install -Dm644 docs/llm/LLMIntegrationGuide.md $out/share/doc/paxsy/LLMIntegrationGuide.md
+    install -Dm644 CONTRIBUTING.md $out/share/doc/paxsy/CONTRIBUTING.md
     install -Dm644 LICENSE $out/share/licenses/paxsy/LICENSE
     install -Dm644 NOTICE $out/share/doc/paxsy/NOTICE
     install -Dm644 editors/vim/ftdetect/px.vim $out/share/vim/vimfiles/ftdetect/px.vim

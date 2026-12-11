@@ -29,6 +29,7 @@ typedef struct {
     const char *path;
     int cur_fn_err;     /* enclosing function returns an error type */
     int block_next;     /* a following '{' opens a block, not a literal */
+    int no_pipe;        /* a following '|' opens a capture, not a bitor */
     jmp_buf on_error;   /* pp_err() unwinds here when no frame is left */
     int sync_depth;     /* active statement-recovery frames */
     int panicking;      /* an error was reported; skip re-reporting */

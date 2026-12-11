@@ -120,6 +120,8 @@ enum { NCC_O, NCC_NO, NCC_B, NCC_AE, NCC_E, NCC_NE, NCC_BE, NCC_A,
 /* Control transfer. */
 void nx_call(NXBuf *b, int l);
 void nx_jmp(NXBuf *b, int l);
+void nx_lea_rip(NXBuf *b, int r, int l);
+void nx_call_r(NXBuf *b, int r);
 void nx_jcc(NXBuf *b, int cc, int l);
 void nx_ret(NXBuf *b);
 void nx_syscall(NXBuf *b);
@@ -134,6 +136,8 @@ void nx_test8_rr(NXBuf *b, NXReg d, NXReg s);      /* test bytes */
 
 /* Width-aware memory forms for array elements. */
 void nx_mov32_rm(NXBuf *b, NXReg d, NXReg base, int32_t disp);
+void nx_mov8_mr(NXBuf *b, NXReg base, int32_t disp, NXReg s);
+void nx_mov16_mr(NXBuf *b, NXReg base, int32_t disp, NXReg s);
 void nx_mov32_mr(NXBuf *b, NXReg base, int32_t disp, NXReg s);
 void nx_movsxd_rm(NXBuf *b, NXReg d, NXReg base, int32_t disp);
 

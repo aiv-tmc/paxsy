@@ -50,7 +50,6 @@ int cmd_meta(const Cli *cli);    /* cmd_meta.c:   show metadata     */
 int cmd_config(const Cli *cli);  /* cmd_meta.c:   read/write config */
 int cmd_state(const Cli *cli);   /* cmd_artifacts.c: frontend arch  */
 int cmd_fmt(const Cli *cli);     /* cmd_fmt.c:    mechanical format */
-int cmd_disasm(const Cli *cli);     /* cmd_disasm.c: machine-code inspection */
 int cmd_recovery(const Cli *cli);  /* cmd_recovery.c: source recovery */
 int cmd_debug(const Cli *cli);   /* cmd_debug.c:  debugger session  */
 int cmd_shared(const Cli *cli);  /* cmd_artifacts.c: frontend arch  */

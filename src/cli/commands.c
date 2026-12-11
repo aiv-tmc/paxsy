@@ -41,8 +41,7 @@ const Command kCommands[] = {
     { "config",    cmd_config,    "read or write a config value" },
     { "state",     cmd_state,     "emit a .a frontend archive" },
     { "debug",     cmd_debug,     "run the binary under a debugger" },
-    { "disasm",    cmd_disasm,    "annotated disassembly of the binary" },
-    { "recovery",  cmd_recovery, "restore embedded source or a machine listing" },
+    { "recovery",  cmd_recovery, "restore source or reconstruct Paxsy machine-code functions" },
     { "shared",    cmd_shared,    "emit a .sfa frontend archive" },
     { NULL,        NULL,          NULL }
 };

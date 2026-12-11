@@ -38,6 +38,7 @@
     X(TK_KW_PASS,      "pass")            \
     X(TK_KW_RETURN,    "return")          \
     X(TK_KW_DEFER,     "defer")           \
+    X(TK_KW_ERRDEFER,  "errdefer")        \
     X(TK_KW_VOLATILE,  "volatile")        \
     X(TK_KW_ROUTINE,   "routine")         \
     X(TK_KW_ASYNC,     "async")           \

@@ -165,7 +165,14 @@ static Node *pp_parse_postfix(Parser *p) {
             break;
         case TK_LPAREN:
             p->pos++;
-            l = pp_parse_expr(p);
+            {
+                /* Parentheses open a fresh expression context: a pipe
+                 * inside is a bitwise-or again. */
+                int saved_np = p->no_pipe;
+                p->no_pipe = 0;
+                l = pp_parse_expr(p);
+                p->no_pipe = saved_np;
+            }
             pp_ex(p, TK_RPAREN, "')' after expression");
             break;
         case TK_LBRACE:
@@ -234,7 +241,15 @@ static Node *pp_parse_postfix(Parser *p) {
         } else if (pp_at(p, TK_DOT)) {       /* field access */
             Token t = *pp_pk(p, 0);
             p->pos++;
-            Token f = *pp_ex(p, TK_IDENT, "field name after '.'");
+            /* Contextual keywords name real members: file.close()
+             * resolves to std::file's close routine. */
+            Token f;
+            if (pp_at(p, TK_IDENT) || pp_is_name_tok(pp_pk(p, 0)->kind)) {
+                f = *pp_pk(p, 0);
+                p->pos++;
+            } else {
+                f = *pp_ex(p, TK_IDENT, "field name after '.'");
+            }
             Node *fa = node_new(NK_FIELD_ACCESS, t);
             fa->child[0] = l;
             fa->name = pp_strndup(f.start, f.len);

@@ -14,7 +14,7 @@ void banner_print(FILE *out) {
     fprintf(out,
         "%s████████████████%s\n"
         "%s      ██████████%s%s░░%s\t"
-            "paxsy %s%s%s (%s, %s)\n"
+            "paxsy %s%s%s (%s%s%s, %s)\n"
         "%s  ████  ████████%s%s░░%s\n"
         "%s  ████  ████████%s%s░░%s\tRead the documentation here:\n"
         "%s      ██████████%s%s░░%s\t\t%shttps://github.com/aiv-tmc/paxsy/wiki%s\n"
@@ -24,7 +24,7 @@ void banner_print(FILE *out) {
         "%s  ░░░░░░░░░░░░░░░░%s\n\n",
         c_green, c_reset,
         c_green, c_reset, c_dim, c_reset,
-        c_cyan, PAXSY_VERSION, c_reset, PAXSY_STATE, PAXSY_DATE,
+        c_cyan, PAXSY_VERSION, c_reset, c_red, PAXSY_STATE, c_reset, PAXSY_DATE,
         c_green, c_reset, c_dim, c_reset,
         c_green, c_reset, c_dim, c_reset,
         c_green, c_reset, c_dim, c_reset, c_dim, c_reset,
@@ -45,19 +45,30 @@ void usage_short(FILE *out) {
     fprintf(out,
         "%sUsage:%s paxsy <command> [options]\n\n",
         c_cyan, c_reset);
-    usage_heading(out, "Commands");
+    usage_heading(out, "Commands:");
     fprintf(out,
-        "    new <project>            Create a new project\n"
-        "    build [path]             Build the target configured in <project>.toml\n"
-        "    check [path]             Verify syntax and semantics\n"
-        "    run [path] [-- <args>]   Execute the configured runtime profile\n"
-        "    test [path]              Discover and validate tests in tests/\n"
-        "    bench [path]             Benchmark source files in benches/\n"
-        "    fmt [path]               Format source files silently on success\n"
-        "    clippy [path]            Check code quality\n"
-        "    debug [path]             Run the integrated debugger\n"
-        "    clean [path]             Remove generated artifacts\n\n"
-        "Run 'paxsy --help' for the complete command reference.\n");
+        "    %snew <project>%s            Create a new project\n"
+        "    %sbuild [path]%s             Build the target configured in <project>.toml\n"
+        "    %scheck [path]%s             Verify syntax and semantics\n"
+        "    %srun [path] [-- <args>]%s   Execute the configured runtime profile\n"
+        "    %stest [path]%s              Discover and validate tests in tests/\n"
+        "    %sbench [path]%s             Benchmark source files in benches/\n"
+        "    %sfmt [path]%s               Format source files silently on success\n"
+        "    %sclippy [path]%s            Check code quality\n"
+        "    %sdebug [path]%s             Run the integrated debugger\n"
+        "    %sclean [path]%s             Remove generated artifacts\n\n"
+        "Run %s'paxsy --help'%s for the complete command reference.\n",
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset);
 }
 
 void usage_print(FILE *out) {
@@ -65,53 +76,86 @@ void usage_print(FILE *out) {
     fprintf(out, "%sUsage:%s paxsy <command> [path] [arguments]\n\n",
             c_cyan, c_reset);
 
-    usage_heading(out, "Everyday commands");
+    usage_heading(out, "Commands:");
     fprintf(out,
-        "    new <name>               Create a project\n"
-        "    build [path]             Build the project\n"
-        "    check [path]             Check source without building\n"
-        "    run [path] [-- args]     Run the configured execution profile\n"
-        "    test [path]              Run project tests\n"
-        "    bench [path]             Run benchmarks\n"
-        "    fmt [path]               Format source files\n"
-        "    clippy [path]            Check code quality\n"
-        "    debug [path]             Debug the project executable\n"
-        "    disasm [path|binary]     Inspect machine code\n"
-        "    recovery [path|binary]   Restore source or machine-level representation\n"
-        "    clean [path]             Remove generated files\n"
-        "    tree [path]              Show project files\n\n");
+        "    %snew <name>%s               Create a project\n"
+        "    %sbuild [path]%s             Build the project\n"
+        "    %scheck [path]%s             Check source without building\n"
+        "    %srun [path] [-- args]%s     Run the configured execution profile\n"
+        "    %stest [path]%s              Run project tests\n"
+        "    %sbench [path]%s             Run benchmarks\n"
+        "    %sfmt [path]%s               Format source files\n"
+        "    %sclippy [path]%s            Check code quality\n"
+        "    %sdebug [path]%s             Debug the project executable\n"
+        "    %srecovery [path|binary]%s   Recover source or reconstruct machine code\n"
+        "    %sclean [path]%s             Remove generated files\n"
+        "    %stree [path]%s              Show project files\n\n",
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset);
 
-    usage_heading(out, "Packages and project tools");
+    usage_heading(out, "Tools:");
     fprintf(out,
-        "    fetch                    Refresh package index\n"
-        "    search <term>            Search packages\n"
-        "    install <pkg> [version]  Install a package\n"
-        "    uninstall <pkg>         Remove an installed package\n"
-        "    update <pkg> [version]  Update a package\n"
-        "    add <pkg> [version]     Add a project dependency\n"
-        "    remove <pkg>            Remove a project dependency\n"
-        "    list                     List installed packages\n"
-        "    publish [path]           Prepare a distributable project\n"
-        "    meta [path]              Show project metadata\n"
-        "    config <key> [value]     Read or change a TOML setting\n"
-        "    state [path]             Create a frontend state archive\n"
-        "    shared [path]            Create a shared frontend archive\n"
-        "    link <out> -- <obj...>   Link object files\n\n");
+        "    %sfetch%s                    Refresh package index\n"
+        "    %ssearch <term>%s            Search packages\n"
+        "    %sinstall <pkg> [version]%s  Install a package\n"
+        "    %suninstall <pkg>%s         Remove an installed package\n"
+        "    %supdate <pkg> [version]%s  Update a package\n"
+        "    %sadd <pkg> [version]%s     Add a project dependency\n"
+        "    %sremove <pkg>%s            Remove a project dependency\n"
+        "    %slist%s                     List installed packages\n"
+        "    %spublish [path]%s           Prepare a distributable project\n"
+        "    %smeta [path]%s              Show project metadata\n"
+        "    %sconfig <key> [value]%s     Read or change a TOML setting\n"
+        "    %sstate [path]%s             Create a frontend state archive\n"
+        "    %sshared [path]%s            Create a shared frontend archive\n"
+        "    %slink <out> -- <obj...>%s   Link object files\n\n",
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset);
 
-    usage_heading(out, "Small set of options");
+    usage_heading(out, "Options:");
     fprintf(out,
-        "    --check                  Check formatting without writing\n"
-        "    --fix                    Apply safe clippy fixes\n"
-        "    --no-git                 Create a project without Git\n"
-        "    --verbose                Show additional progress\n"
-        "    --profile                Show build timings; with run, select a profile\n"
-        "    run --profile NAME       Select a [run.NAME] execution profile\n"
-        "    -q, --quiet              Hide optional progress\n"
-        "    -h, --help               Show this help\n"
-        "    -v, --version            Show version\n"
-        "    -l, --license            Show license\n\n"
-        "Build, lint, formatting and debugger policies belong in the project TOML.\n"
-        "See docs/ToolchainUserManual.md for command and configuration details.\n");
+        "    %s--check%s                  Check formatting without writing\n"
+        "    %s--fix%s                    Apply safe clippy fixes\n"
+        "    %s--no-git%s                 Create a project without Git\n"
+        "    %s--verbose%s                Show additional progress\n"
+        "    %s--profile%s                Show build timings; with run, select a profile\n"
+        "    %srun --profile NAME%s       Select a [run.NAME] execution profile\n"
+        "    %s-q, --quiet%s              Hide optional progress\n"
+        "    %s-h, --help%s               Show this help\n"
+        "    %s-v, --version%s            Show version\n"
+        "    %s-l, --license%s            Show license\n\n",
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset,
+        c_bold, c_reset);
 }
 
 /* License identity and canonical text location shown by --license. */

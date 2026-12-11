@@ -267,6 +267,24 @@ static void scan_use_std(const char *path, char *wanted, size_t cap,
             wanted_add(wanted, cap, "heap", 4);
         k = len > 0 ? e - 1 : e;
     }
+    /* Interpolated string literals ("...{expr}...") format Real64
+     * values through std::fmt::real_to_str, so a source containing an
+     * interpolation pulls the fmt library; the user writes no use
+     * directive for it. */
+    for (const char *k = buf; *k; k++) {
+        if (*k != '"') continue;
+        const char *e = k + 1;
+        int interp = 0;
+        while (*e && *e != '"') {
+            if (*e == '\\' && e[1]) { e += 2; continue; }
+            if (*e == '{') interp = 1;
+            e++;
+        }
+        if (*e == '"') {
+            if (interp) wanted_add(wanted, cap, "fmt", 3);
+            k = e;
+        }
+    }
     if (strstr(buf, "use std;")) *want_all = 1;
     if (package_file) {
         /* Sibling-library references: 'use heap;', 'use sys;'. Only
@@ -429,6 +447,11 @@ int srcdir_collect_path(const char *directory, int recursive, int tests_only,
         /* Libraries added in one round are scanned in the next, so
          * a library's own use directives pull in its siblings
          * transitively; the loop ends on a stable round. */
+        /* The channel runtime is required whenever the project uses
+         * the standard library at all: seed it so the fixpoint pulls
+         * chanrt and, in the next round, its own siblings. */
+        if (have_root)
+            snprintf(wanted, sizeof(wanted), "chanrt");
         int before = -1;
         while (before != list->count && !want_all) {
             before = list->count;

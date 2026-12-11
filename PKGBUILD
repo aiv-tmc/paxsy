@@ -2,12 +2,12 @@
 # PKGBUILD for the Paxsy compiler (Arch Linux / AUR).
 # Builds straight from the git repository and installs the binary,
 # the Paxsy-written standard library, the manual page source
-# (docs/ToolchainUserManual.md) and the Vim support files. The compiler emits x86-64
+# (docs/lang/ToolchainUserManual.md) and the Vim support files. The compiler emits x86-64
 # machine code in-process and needs no runtime archive, so none is
 # packaged.
 
 pkgname=paxsy
-pkgver=1.0.0
+pkgver=1.0.3
 pkgrel=1
 pkgdesc="Compiler for the Paxsy systems programming language"
 arch=("x86_64" "aarch64")
@@ -26,14 +26,22 @@ package() {
     install -Dm755 "$srcdir/paxsy/paxsy" "$pkgdir/usr/bin/paxsy"
     mkdir -p "$pkgdir/usr/lib/paxsy"
     cp -r "$srcdir/paxsy/lib/std" "$pkgdir/usr/lib/paxsy/std"
-    install -Dm644 "$srcdir/paxsy/docs/ToolchainUserManual.md" \
+    install -Dm644 "$srcdir/paxsy/docs/lang/ToolchainUserManual.md" \
         "$pkgdir/usr/share/doc/paxsy/ToolchainUserManual.md"
-    install -Dm644 "$srcdir/paxsy/docs/LanguageSpecification.md" \
+    install -Dm644 "$srcdir/paxsy/docs/lang/LanguageSpecification.md" \
         "$pkgdir/usr/share/doc/paxsy/LanguageSpecification.md"
-    install -Dm644 "$srcdir/paxsy/docs/LanguageDeveloperGuide.md" \
-        "$pkgdir/usr/share/doc/paxsy/LanguageDeveloperGuide.md"
-    install -Dm644 "$srcdir/paxsy/docs/LLMIntegrationGuide.md" \
+    install -Dm644 "$srcdir/paxsy/docs/lang/StandardLibraryReference.md" \
+        "$pkgdir/usr/share/doc/paxsy/StandardLibraryReference.md"
+    install -Dm644 "$srcdir/paxsy/docs/lang/CodeStyleGuide.md" \
+        "$pkgdir/usr/share/doc/paxsy/CodeStyleGuide.md"
+    install -Dm644 "$srcdir/paxsy/docs/lang/README.md" \
+        "$pkgdir/usr/share/doc/paxsy/lang/README.md"
+    install -Dm644 "$srcdir/paxsy/docs/README.md" \
+        "$pkgdir/usr/share/doc/paxsy/README.md"
+    install -Dm644 "$srcdir/paxsy/docs/llm/LLMIntegrationGuide.md" \
         "$pkgdir/usr/share/doc/paxsy/LLMIntegrationGuide.md"
+    install -Dm644 "$srcdir/paxsy/CONTRIBUTING.md" \
+        "$pkgdir/usr/share/doc/paxsy/CONTRIBUTING.md"
     install -Dm644 "$srcdir/paxsy/NOTICE" \
         "$pkgdir/usr/share/doc/paxsy/NOTICE"
     install -Dm644 "$srcdir/paxsy/LICENSE" \

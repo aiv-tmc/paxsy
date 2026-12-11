@@ -14,9 +14,9 @@
 #include <ctype.h>   /* isalpha, isdigit, isalnum, isxdigit */
 
 /* Identity strings embedded into the startup banner and --version. */
-#define PAXSY_VERSION "1.0.0"
+#define PAXSY_VERSION "1.0.4"
 #define PAXSY_STATE   "stable"
-#define PAXSY_DATE    "26.11.2026"
+#define PAXSY_DATE    "06.12.2026"
 
 /* Upper bound for file-system paths assembled by the project commands. */
 #define PAXSY_PATH_MAX 512
